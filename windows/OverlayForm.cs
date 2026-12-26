@@ -1,21 +1,23 @@
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Interop;
+using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
-using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
+using Microsoft.Web.WebView2.WinForms;
 
 namespace CatCursor;
 
 /// <summary>
-/// Transparent, borderless, click-through topmost overlay window hosting the shared Cat Cursor WebView2 engine.
+/// Transparent, borderless, 100% click-through topmost WinForms overlay hosting WebView2.
+/// Uses WS_EX_LAYERED | WS_EX_TRANSPARENT + DwmExtendFrameIntoClientArea so Windows passes
+/// all clicks straight through while compositing the WebView2 alpha channel over the desktop.
 /// </summary>
-public partial class OverlayWindow : Window
+public sealed class OverlayForm : Form
 {
     private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TOPMOST = 0x00000008;
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_LAYERED = 0x00080000;
@@ -31,10 +33,10 @@ public partial class OverlayWindow : Window
     private const uint SWP_SHOWWINDOW = 0x0040;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
 
+    private readonly WebView2 _webView;
     private readonly List<string> _pendingScripts = new();
     private bool _isLoaded;
-    private IntPtr _hwnd = IntPtr.Zero;
-    private Drawing.Rectangle _activeBounds;
+    private Rectangle _activeBounds;
     private double _dpiScaleX = 1.0;
     private double _dpiScaleY = 1.0;
 
@@ -42,64 +44,76 @@ public partial class OverlayWindow : Window
     private int _lastMoveX;
     private int _lastMoveY;
 
-    public OverlayWindow()
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
     {
-        InitializeComponent();
-        WebView.DefaultBackgroundColor = Drawing.Color.Transparent;
-
-        var primary = Forms.Screen.PrimaryScreen ?? Forms.Screen.AllScreens[0];
-        _activeBounds = primary.Bounds;
-
-        Loaded += OnLoaded;
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            return cp;
+        }
     }
 
-    protected override void OnSourceInitialized(EventArgs e)
+    public OverlayForm()
     {
-        base.OnSourceInitialized(e);
-        _hwnd = new WindowInteropHelper(this).Handle;
+        Text = "CatCursor Overlay";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        TopMost = true;
+        BackColor = Color.Black; // Black + DwmExtendFrameIntoClientArea(-1) = 100% transparent DWM surface
 
-        // Make WPF composition target & DWM frame fully transparent so WebView2 composites over the desktop
-        var source = HwndSource.FromHwnd(_hwnd);
-        if (source != null)
+        var primary = Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        _activeBounds = primary.Bounds;
+        Bounds = _activeBounds;
+
+        _webView = new WebView2
         {
-            if (source.CompositionTarget != null)
-            {
-                source.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
-            }
-            source.AddHook(WndProc);
-        }
-        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
-        DwmExtendFrameIntoClientArea(_hwnd, ref margins);
+            Dock = DockStyle.Fill,
+            DefaultBackgroundColor = Color.Transparent,
+            Enabled = false
+        };
+        Controls.Add(_webView);
 
-        ApplyClickThroughStyles();
+        Load += OnFormLoad;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDwmAndClickThrough();
         MoveToMonitorBounds(_activeBounds);
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    protected override void WndProc(ref Message m)
     {
-        if (msg == WM_NCHITTEST)
+        if (m.Msg == WM_NCHITTEST)
         {
-            handled = true;
-            return HTTRANSPARENT;
+            m.Result = HTTRANSPARENT;
+            return;
         }
-        if (msg == WM_MOUSEACTIVATE)
+        if (m.Msg == WM_MOUSEACTIVATE)
         {
-            handled = true;
-            return MA_NOACTIVATE;
+            m.Result = MA_NOACTIVATE;
+            return;
         }
-        return IntPtr.Zero;
+        base.WndProc(ref m);
     }
 
-    private void ApplyClickThroughStyles()
+    private void ApplyDwmAndClickThrough()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (!IsHandleCreated) return;
 
-        int exStyle = GetWindowLong(_hwnd, GWL_EXSTYLE);
-        SetWindowLong(_hwnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-        SetLayeredWindowAttributes(_hwnd, 0, 255, LWA_ALPHA);
+        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+        DwmExtendFrameIntoClientArea(Handle, ref margins);
 
-        // Also make all WebView2/Chromium child HWNDs non-interactive and click-through
-        EnumChildWindows(_hwnd, (childHwnd, _) =>
+        int exStyle = GetWindowLong(Handle, GWL_EXSTYLE);
+        SetWindowLong(Handle, GWL_EXSTYLE, exStyle | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST);
+        SetLayeredWindowAttributes(Handle, 0, 255, LWA_ALPHA);
+
+        EnumChildWindows(Handle, (childHwnd, _) =>
         {
             int childEx = GetWindowLong(childHwnd, GWL_EXSTYLE);
             SetWindowLong(childHwnd, GWL_EXSTYLE, childEx | WS_EX_TRANSPARENT);
@@ -108,7 +122,7 @@ public partial class OverlayWindow : Window
         }, IntPtr.Zero);
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private async void OnFormLoad(object? sender, EventArgs e)
     {
         try
         {
@@ -122,9 +136,9 @@ public partial class OverlayWindow : Window
 
             var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
             var env = await CoreWebView2Environment.CreateAsync(null, userDataDir, options);
-            await WebView.EnsureCoreWebView2Async(env);
+            await _webView.EnsureCoreWebView2Async(env);
 
-            var core = WebView.CoreWebView2;
+            var core = _webView.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
@@ -137,26 +151,26 @@ public partial class OverlayWindow : Window
 
             core.NavigationCompleted += (_, _) =>
             {
-                ApplyClickThroughStyles();
+                ApplyDwmAndClickThrough();
                 _isLoaded = true;
                 var scripts = _pendingScripts.ToArray();
                 _pendingScripts.Clear();
                 foreach (var js in scripts)
                 {
-                    _ = WebView.ExecuteScriptAsync(js);
+                    _ = _webView.ExecuteScriptAsync(js);
                 }
             };
 
-            ApplyClickThroughStyles();
+            ApplyDwmAndClickThrough();
             core.Navigate("https://catcursor.local/overlay.html");
         }
         catch (Exception ex)
         {
-            System.Windows.MessageBox.Show(
+            MessageBox.Show(
                 $"Failed to initialize WebView2 overlay:\n{ex.Message}\n\nMake sure Microsoft Edge WebView2 Runtime is installed.",
                 "CatCursor",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
     }
 
@@ -176,25 +190,22 @@ public partial class OverlayWindow : Window
         }
     }
 
-    private void MoveToMonitorBounds(Drawing.Rectangle bounds)
+    private void MoveToMonitorBounds(Rectangle bounds)
     {
         _activeBounds = bounds;
         UpdateMonitorDpi(bounds);
 
-        if (_hwnd != IntPtr.Zero)
+        if (IsHandleCreated)
         {
-            SetWindowPos(_hwnd, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(Handle, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         else
         {
-            Left = bounds.X / _dpiScaleX;
-            Top = bounds.Y / _dpiScaleY;
-            Width = bounds.Width / _dpiScaleX;
-            Height = bounds.Height / _dpiScaleY;
+            Bounds = bounds;
         }
     }
 
-    private void UpdateMonitorDpi(Drawing.Rectangle bounds)
+    private void UpdateMonitorDpi(Rectangle bounds)
     {
         var pt = new POINT { X = bounds.X + bounds.Width / 2, Y = bounds.Y + bounds.Height / 2 };
         IntPtr hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
@@ -214,7 +225,7 @@ public partial class OverlayWindow : Window
     {
         if (!_activeBounds.Contains(screenX, screenY))
         {
-            var screen = Forms.Screen.FromPoint(new Drawing.Point(screenX, screenY));
+            var screen = Screen.FromPoint(new Point(screenX, screenY));
             if (screen.Bounds != _activeBounds)
             {
                 MoveToMonitorBounds(screen.Bounds);
@@ -228,9 +239,9 @@ public partial class OverlayWindow : Window
 
     private void RunJS(string script)
     {
-        if (_isLoaded && WebView.CoreWebView2 != null)
+        if (_isLoaded && _webView.CoreWebView2 != null)
         {
-            _ = WebView.ExecuteScriptAsync(script);
+            _ = _webView.ExecuteScriptAsync(script);
         }
         else
         {
@@ -238,7 +249,22 @@ public partial class OverlayWindow : Window
         }
     }
 
-    // MARK: - CatBridge Helpers (matching macOS OverlayWindowController)
+    private void PostUI(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(action);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    // MARK: - CatBridge Helpers
 
     public void SendMoveFromHook(int screenX, int screenY)
     {
@@ -247,7 +273,7 @@ public partial class OverlayWindow : Window
 
         if (Interlocked.Exchange(ref _moveQueued, 1) == 0)
         {
-            Dispatcher.BeginInvoke(() =>
+            PostUI(() =>
             {
                 Interlocked.Exchange(ref _moveQueued, 0);
                 int x = Volatile.Read(ref _lastMoveX);
@@ -259,34 +285,28 @@ public partial class OverlayWindow : Window
         }
     }
 
-    public void SendMouseDown(int screenX, int screenY, int button)
-    {
-        Dispatcher.BeginInvoke(() =>
+    public void SendMouseDown(int screenX, int screenY, int button) =>
+        PostUI(() =>
         {
             var (lx, ly) = ToLocalCssPoint(screenX, screenY);
             RunJS(string.Format(CultureInfo.InvariantCulture,
                 "window.CatBridge && window.CatBridge.down({0:F1}, {1:F1}, {2});", lx, ly, button));
         });
-    }
 
-    public void SendMouseUp(int screenX, int screenY, int button)
-    {
-        Dispatcher.BeginInvoke(() =>
+    public void SendMouseUp(int screenX, int screenY, int button) =>
+        PostUI(() =>
         {
             var (lx, ly) = ToLocalCssPoint(screenX, screenY);
             RunJS(string.Format(CultureInfo.InvariantCulture,
                 "window.CatBridge && window.CatBridge.up({0:F1}, {1:F1}, {2});", lx, ly, button));
         });
-    }
 
-    public void SendScroll(double dx, double dy)
-    {
-        Dispatcher.BeginInvoke(() =>
+    public void SendScroll(double dx, double dy) =>
+        PostUI(() =>
         {
             RunJS(string.Format(CultureInfo.InvariantCulture,
                 "window.CatBridge && window.CatBridge.scroll({0:F2}, {1:F2});", dx, dy));
         });
-    }
 
     public void SetScale(double scale) =>
         RunJS(string.Format(CultureInfo.InvariantCulture,
@@ -316,6 +336,8 @@ public partial class OverlayWindow : Window
     public void TriggerMeow() =>
         RunJS("window.CatBridge && window.CatBridge.meow();");
 
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct MARGINS
     {
@@ -332,22 +354,8 @@ public partial class OverlayWindow : Window
         public int Y;
     }
 
-    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint crKey, byte bAlpha, uint dwFlags);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool EnableWindow(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool bEnable);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -357,7 +365,19 @@ public partial class OverlayWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool bEnable);
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
