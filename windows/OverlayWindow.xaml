@@ -4,7 +4,6 @@
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="CatCursor Overlay"
         WindowStyle="None"
-        AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
         ShowInTaskbar="False"
@@ -13,6 +12,6 @@
         Focusable="False"
         IsHitTestVisible="False">
     <Grid Background="Transparent">
-        <wv2:WebView2CompositionControl x:Name="WebView" DefaultBackgroundColor="Transparent" IsHitTestVisible="False" Focusable="False" />
+        <wv2:WebView2 x:Name="WebView" DefaultBackgroundColor="Transparent" IsHitTestVisible="False" Focusable="False" />
     </Grid>
 </Window>
