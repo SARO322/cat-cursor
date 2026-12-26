@@ -21,6 +21,10 @@ public partial class OverlayWindow : Window
     private const int WS_EX_LAYERED = 0x00080000;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const uint LWA_ALPHA = 0x00000002;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int WM_MOUSEACTIVATE = 0x0021;
+    private static readonly IntPtr HTTRANSPARENT = new(-1);
+    private static readonly IntPtr MA_NOACTIVATE = new(3);
 
     private static readonly IntPtr HWND_TOPMOST = new(-1);
     private const uint SWP_NOACTIVATE = 0x0010;
@@ -56,19 +60,52 @@ public partial class OverlayWindow : Window
 
         // Make WPF composition target & DWM frame fully transparent so WebView2 composites over the desktop
         var source = HwndSource.FromHwnd(_hwnd);
-        if (source?.CompositionTarget != null)
+        if (source != null)
         {
-            source.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
+            if (source.CompositionTarget != null)
+            {
+                source.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
+            }
+            source.AddHook(WndProc);
         }
         var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
         DwmExtendFrameIntoClientArea(_hwnd, ref margins);
 
-        // Click-through, topmost, non-activating, hidden from Alt+Tab
+        ApplyClickThroughStyles();
+        MoveToMonitorBounds(_activeBounds);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_NCHITTEST)
+        {
+            handled = true;
+            return HTTRANSPARENT;
+        }
+        if (msg == WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return MA_NOACTIVATE;
+        }
+        return IntPtr.Zero;
+    }
+
+    private void ApplyClickThroughStyles()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+
         int exStyle = GetWindowLong(_hwnd, GWL_EXSTYLE);
         SetWindowLong(_hwnd, GWL_EXSTYLE, exStyle | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
         SetLayeredWindowAttributes(_hwnd, 0, 255, LWA_ALPHA);
 
-        MoveToMonitorBounds(_activeBounds);
+        // Also make all WebView2/Chromium child HWNDs non-interactive and click-through
+        EnumChildWindows(_hwnd, (childHwnd, _) =>
+        {
+            int childEx = GetWindowLong(childHwnd, GWL_EXSTYLE);
+            SetWindowLong(childHwnd, GWL_EXSTYLE, childEx | WS_EX_TRANSPARENT);
+            EnableWindow(childHwnd, false);
+            return true;
+        }, IntPtr.Zero);
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -100,6 +137,7 @@ public partial class OverlayWindow : Window
 
             core.NavigationCompleted += (_, _) =>
             {
+                ApplyClickThroughStyles();
                 _isLoaded = true;
                 var scripts = _pendingScripts.ToArray();
                 _pendingScripts.Clear();
@@ -109,6 +147,7 @@ public partial class OverlayWindow : Window
                 }
             };
 
+            ApplyClickThroughStyles();
             core.Navigate("https://catcursor.local/overlay.html");
         }
         catch (Exception ex)
@@ -293,12 +332,22 @@ public partial class OverlayWindow : Window
         public int Y;
     }
 
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool bEnable);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
