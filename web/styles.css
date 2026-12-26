@@ -62,7 +62,8 @@ button {
   border-radius: 10px;
 }
 
-/* macOS WKWebView Transparent Overlay Mode */
+/* Transparent Overlay Mode (macOS WKWebView & Windows WebView2) */
+html.overlay-mode,
 body.overlay-mode {
   background: transparent !important;
   overflow: hidden;

@@ -13,6 +13,6 @@
         Focusable="False"
         IsHitTestVisible="False">
     <Grid Background="Transparent">
-        <wv2:WebView2 x:Name="WebView" IsHitTestVisible="False" Focusable="False" />
+        <wv2:WebView2CompositionControl x:Name="WebView" DefaultBackgroundColor="Transparent" IsHitTestVisible="False" Focusable="False" />
     </Grid>
 </Window>
