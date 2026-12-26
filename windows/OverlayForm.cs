@@ -122,20 +122,33 @@ public sealed class OverlayForm : Form
         }, IntPtr.Zero);
     }
 
+    public static string AppDataDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "CatCursor");
+
+    public static string WebDir => Path.Combine(AppDataDir, "web");
+    public static string UserDataDir => Path.Combine(AppDataDir, "WebView2Data");
+
+    private static bool _assetsExtracted;
+    private static Task<CoreWebView2Environment>? _sharedEnvTask;
+
+    public static Task<CoreWebView2Environment> GetSharedWebViewEnvironmentAsync()
+    {
+        if (_sharedEnvTask == null || _sharedEnvTask.IsFaulted || _sharedEnvTask.IsCanceled)
+        {
+            var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+            _sharedEnvTask = CoreWebView2Environment.CreateAsync(null, UserDataDir, options);
+        }
+        return _sharedEnvTask;
+    }
+
     private async void OnFormLoad(object? sender, EventArgs e)
     {
         try
         {
-            string appData = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CatCursor");
-            string webDir = Path.Combine(appData, "web");
-            string userDataDir = Path.Combine(appData, "WebView2Data");
+            EnsureWebAssetsExtracted();
 
-            ExtractEmbeddedWebAssets(webDir);
-
-            var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
-            var env = await CoreWebView2Environment.CreateAsync(null, userDataDir, options);
+            var env = await GetSharedWebViewEnvironmentAsync();
             await _webView.EnsureCoreWebView2Async(env);
 
             var core = _webView.CoreWebView2;
@@ -146,7 +159,7 @@ public sealed class OverlayForm : Form
 
             core.SetVirtualHostNameToFolderMapping(
                 "catcursor.local",
-                webDir,
+                WebDir,
                 CoreWebView2HostResourceAccessKind.Allow);
 
             core.NavigationCompleted += (_, _) =>
@@ -172,6 +185,13 @@ public sealed class OverlayForm : Form
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
+    }
+
+    public static void EnsureWebAssetsExtracted()
+    {
+        if (_assetsExtracted) return;
+        ExtractEmbeddedWebAssets(WebDir);
+        _assetsExtracted = true;
     }
 
     private static void ExtractEmbeddedWebAssets(string targetDir)
@@ -335,6 +355,15 @@ public sealed class OverlayForm : Form
 
     public void TriggerMeow() =>
         RunJS("window.CatBridge && window.CatBridge.meow();");
+
+    public void SetConfig(bool allowSleep, bool allowSleepSounds, bool allowScrollRoll, bool allowShake) =>
+        RunJS(
+            "window.CatBridge && window.CatBridge.setConfig({" +
+            $"allowSleep:{(allowSleep ? "true" : "false")}," +
+            $"allowSleepSounds:{(allowSleepSounds ? "true" : "false")}," +
+            $"allowScrollRoll:{(allowScrollRoll ? "true" : "false")}," +
+            $"allowShake:{(allowShake ? "true" : "false")}" +
+            "});");
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 

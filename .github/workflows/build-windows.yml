@@ -6,6 +6,7 @@ on:
     paths:
       - 'windows/**'
       - 'web/**'
+      - 'VERSION'
       - '.github/workflows/build-windows.yml'
   workflow_dispatch:
 
@@ -25,8 +26,10 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Publish single-file CatCursor.exe (win-x64)
+        shell: bash
         run: |
-          dotnet publish windows/CatCursor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist-win
+          VER="$(tr -d '[:space:]' < VERSION)"
+          dotnet publish windows/CatCursor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version="$VER" -o dist-win
 
       - name: Upload CatCursor-Windows artifact
         uses: actions/upload-artifact@v4
@@ -39,8 +42,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0"
-          NOTES=$'Универсальная сборка чёрного кота-курсора для **macOS** и **Windows**.\n\n### macOS (`CatCursor.dmg`)\n1. Скачайте **CatCursor.dmg** и перетащите **CatCursor** в **Applications (Программы)**.\n2. Первый запуск: нажмите по **CatCursor** в Программах **правой кнопкой → Открыть → Открыть** (или выполните в Терминале: `xattr -cr /Applications/CatCursor.app`).\n3. Выдайте доступ в *Системные настройки → Конфиденциальность и безопасность → Универсальный доступ (Accessibility)*.\n\n### Windows (`CatCursor.exe`)\n1. Скачайте **CatCursor.exe** (один автономный файл, установка не требуется).\n2. Запустите двойным кликом (если Windows SmartScreen покажет предупреждение — нажмите **Подробнее → Выполнить в любом случае**).\n3. Кот появится поверх всех окон, а настройки (звук, размер, клубок, скрытие курсора, автозапуск) — по правому клику на иконке котика в трее (возле часов).'
+          VER="$(tr -d '[:space:]' < VERSION)"
+          TAG="v${VER}"
+          NOTES=$'Универсальная сборка чёрного кота-курсора для **macOS** и **Windows**.\n\n### Что нового\n- Окно настроек (размер, громкость, поведение котика, автозапуск и предложение автозапуска при первом старте).\n- Автоматический чекер обновлений через GitHub Releases с обновлением в 1 клик.\n\n### macOS (`CatCursor.dmg`)\n1. Скачайте **CatCursor.dmg** и перетащите **CatCursor** в **Applications (Программы)**.\n2. Первый запуск: нажмите по **CatCursor** в Программах **правой кнопкой → Открыть → Открыть** (или выполните в Терминале: `xattr -cr /Applications/CatCursor.app`).\n3. Выдайте доступ в *Системные настройки → Конфиденциальность и безопасность → Универсальный доступ (Accessibility)*.\n\n### Windows (`CatCursor.exe`)\n1. Скачайте **CatCursor.exe** (один автономный файл, установка не требуется).\n2. Запустите двойным кликом (если Windows SmartScreen покажет предупреждение — нажмите **Подробнее → Выполнить в любом случае**).\n3. Кот появится поверх всех окон, а окно настроек открывается по клику на иконке котика в трее (возле часов).'
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-win/CatCursor.exe --clobber
             gh release edit "$TAG" --title "CatCursor ($TAG)" --notes "$NOTES"

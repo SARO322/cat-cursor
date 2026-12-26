@@ -304,6 +304,11 @@
         setState(state) {
           controller.trigger(state);
         },
+        setConfig(cfg) {
+          if (cfg && typeof cfg === 'object') {
+            controller.setConfig(cfg);
+          }
+        },
       };
     })();
   </script>

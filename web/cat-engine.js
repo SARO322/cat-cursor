@@ -362,6 +362,13 @@
     const pointer = { x: opts.x, y: opts.y, t: null, hist: [], seen: false };
     const shaker = new ShakeDetector();
 
+    const config = {
+      allowSleep: true,
+      allowSleepSounds: true,
+      allowScrollRoll: true,
+      allowShake: true,
+    };
+
     let clockMs = 0;
     let holdBlend = 0, holdX = 0, holdZ = 0;
     let shakeInfo = { n: 0, kind: null };
@@ -500,7 +507,7 @@
       if (pointer.hist.length > 400) pointer.hist.splice(0, 200);
 
       if (demoOrbit && hypot(x - demoOrbit.px, y - demoOrbit.py) > 18) demoOrbit = null;
-      if (!isTeleport && !demoOrbit && shaker.add(x, y, tMs)) {
+      if (config.allowShake && !isTeleport && !demoOrbit && shaker.add(x, y, tMs)) {
         const info = (shakeInfo = shaker.read(tMs));
         if (info.n >= 2) lastStrokeMs = tMs;
         if (info.kind) {
@@ -519,6 +526,7 @@
     }
 
     function scroll(dx, dy, tMs) {
+      if (!config.allowScrollRoll) return;
       const delta = abs(dy) >= abs(dx) ? +dy : +dx;
       if (!delta || !Number.isFinite(delta)) return;
       rollState.d += clamp(delta, -600, 600);
@@ -1313,21 +1321,23 @@
           wakeFromRest(movedFromAnchor > TUNE.runWakePx || ptrSpeedPx > 260 || loadingActive);
         } else if (cur.name === 'lieDown' && cur.t >= 1) {
           switchClip('sleep', 0.05);
-        } else if (cur.name === 'sit' && idleSec > TUNE.sleepAfter) {
+        } else if (cur.name === 'sit' && config.allowSleep && idleSec > TUNE.sleepAfter) {
           switchClip('lieDown', 0.12, facts.sitAt);
         } else if (cur.name === 'sleep') {
           sleepSec += dt;
           if (sleepPurrRem > 0) sleepPurrRem = max(0, sleepPurrRem - dt);
           if (sleepMewVis > 0) sleepMewVis = max(0, sleepMewVis - dt);
-          if (sleepSec >= nextSleepPurrAt && sleepMewVis <= 0) {
-            sleepPurrRem = randRange(3.2, 4.2);
-            nextSleepPurrAt = sleepSec + randRange(90, 150);
-            if (abs(nextSleepMeowAt - nextSleepPurrAt) < 20) nextSleepMeowAt = max(nextSleepMeowAt, nextSleepPurrAt + 25);
-          } else if (sleepSec >= nextSleepMeowAt && sleepPurrRem <= 0) {
-            sleepMewVis = 1.1;
-            emit('meow', { loud: 0.35, sleepy: true });
-            nextSleepMeowAt = sleepSec + randRange(180, 300);
-            if (abs(nextSleepPurrAt - nextSleepMeowAt) < 20) nextSleepPurrAt = max(nextSleepPurrAt, nextSleepMeowAt + 25);
+          if (config.allowSleepSounds) {
+            if (sleepSec >= nextSleepPurrAt && sleepMewVis <= 0) {
+              sleepPurrRem = randRange(3.2, 4.2);
+              nextSleepPurrAt = sleepSec + randRange(90, 150);
+              if (abs(nextSleepMeowAt - nextSleepPurrAt) < 20) nextSleepMeowAt = max(nextSleepMeowAt, nextSleepPurrAt + 25);
+            } else if (sleepSec >= nextSleepMeowAt && sleepPurrRem <= 0) {
+              sleepMewVis = 1.1;
+              emit('meow', { loud: 0.35, sleepy: true });
+              nextSleepMeowAt = sleepSec + randRange(180, 300);
+              if (abs(nextSleepPurrAt - nextSleepMeowAt) < 20) nextSleepPurrAt = max(nextSleepPurrAt, nextSleepMeowAt + 25);
+            }
           }
         }
       } else if (cur.name === 'loading') {
@@ -1539,7 +1549,7 @@
       ) {
         if (wantLoading) {
           if (idleSec > 0.22) switchClip('loading', 0.3);
-        } else if (idleSec > TUNE.sitAfter) {
+        } else if (config.allowSleep && idleSec > TUNE.sitAfter) {
           switchClip('sit', 0.34);
         }
       }
@@ -1550,9 +1560,15 @@
           gait = 'idle';
           idlePhase = 0;
         } else if (!wantLoading) {
-          const u = clipState.t;
-          switchClip('sit', 0.2, u % 1);
-          idleSec = max(idleSec, TUNE.sitAfter);
+          if (config.allowSleep) {
+            const u = clipState.t;
+            switchClip('sit', 0.2, u % 1);
+            idleSec = max(idleSec, TUNE.sitAfter);
+          } else {
+            switchClip('idle', 0.16);
+            gait = 'idle';
+            idlePhase = 0;
+          }
         }
       }
 
@@ -1932,6 +1948,33 @@
         if (reducedMotion !== !!rm) {
           reducedMotion = !!rm;
           startBlend(0.15);
+        }
+      },
+      setConfig(next) {
+        if (!next || typeof next !== 'object') return;
+        if (next.allowSleep !== undefined) {
+          config.allowSleep = !!next.allowSleep;
+          if (!config.allowSleep && isRestClip(clipState.name)) {
+            wakeFromRest(false);
+          }
+        }
+        if (next.allowSleepSounds !== undefined) {
+          config.allowSleepSounds = !!next.allowSleepSounds;
+          if (!config.allowSleepSounds) {
+            sleepPurrRem = 0;
+            sleepMewVis = 0;
+          }
+        }
+        if (next.allowScrollRoll !== undefined) {
+          config.allowScrollRoll = !!next.allowScrollRoll;
+        }
+        if (next.allowShake !== undefined) {
+          config.allowShake = !!next.allowShake;
+          if (!config.allowShake) {
+            shaker.reset();
+            shakeInfo = { n: 0, kind: null };
+            pendingShakeClip = null;
+          }
         }
       },
       on(ev, fn) {

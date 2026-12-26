@@ -7,7 +7,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>CatCursor</AssemblyName>
     <RootNamespace>CatCursor</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>CatCursor</Product>
     <Description>Black Cat Cursor Overlay for Windows</Description>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
@@ -21,6 +21,9 @@
   <!-- Embed shared web engine files directly inside CatCursor.exe -->
   <ItemGroup>
     <EmbeddedResource Include="..\web\overlay.html" LogicalName="web/overlay.html" />
+    <EmbeddedResource Include="..\web\settings.html" LogicalName="web/settings.html" />
+    <EmbeddedResource Include="..\web\settings.css" LogicalName="web/settings.css" />
+    <EmbeddedResource Include="..\web\settings.js" LogicalName="web/settings.js" />
     <EmbeddedResource Include="..\web\styles.css" LogicalName="web/styles.css" />
     <EmbeddedResource Include="..\web\cat-rig.js" LogicalName="web/cat-rig.js" />
     <EmbeddedResource Include="..\web\cat-clips.js" LogicalName="web/cat-clips.js" />

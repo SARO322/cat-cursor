@@ -7,6 +7,7 @@ on:
       - 'macos/**'
       - 'web/**'
       - 'scripts/**'
+      - 'VERSION'
       - '.github/workflows/build-macos.yml'
   workflow_dispatch:
 
@@ -39,12 +40,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0"
+          VER="$(tr -d '[:space:]' < VERSION)"
+          TAG="v${VER}"
           NOTES=$'Универсальная сборка для macOS (Apple Silicon + Intel).\n\n### Установка:\n1. Скачайте **CatCursor.dmg** и перетащите **CatCursor** в **Applications (Программы)**.\n2. Первый запуск: нажмите по **CatCursor** в Программах **правой кнопкой → Открыть → Открыть** (или выполните в Терминале: `xattr -cr /Applications/CatCursor.app`).\n3. Выдайте доступ в *Системные настройки → Конфиденциальность и безопасность → Универсальный доступ (Accessibility)*.'
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/CatCursor.dmg dist/CatCursor.app.zip --clobber
           else
             gh release create "$TAG" dist/CatCursor.dmg dist/CatCursor.app.zip \
-              --title "CatCursor for macOS ($TAG)" \
+              --title "CatCursor ($TAG)" \
               --notes "$NOTES"
           fi

@@ -27,6 +27,10 @@ mkdir -p "$APP_BUNDLE/Contents/Resources/web"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 chmod +x "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 cp "$MACOS_DIR/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+if [[ -f "$ROOT_DIR/VERSION" ]]; then
+  APP_VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VER" "$APP_BUNDLE/Contents/Info.plist"
+fi
 cp -R "$WEB_DIR/"* "$APP_BUNDLE/Contents/Resources/web/"
 
 echo "==> Generating AppIcon.icns..."

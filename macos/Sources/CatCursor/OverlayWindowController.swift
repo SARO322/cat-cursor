@@ -60,7 +60,7 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
     }
 
     private func loadOverlayHTML() {
-        guard let webDir = locateWebDirectory() else {
+        guard let webDir = Self.locateWebDirectory() else {
             NSLog("CatCursor: Could not locate bundled web/overlay.html")
             return
         }
@@ -68,7 +68,7 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
         webView.loadFileURL(overlayFile, allowingReadAccessTo: webDir)
     }
 
-    private func locateWebDirectory() -> URL? {
+    static func locateWebDirectory() -> URL? {
         // 1. Inside packaged CatCursor.app/Contents/Resources/web
         if let resURL = Bundle.main.resourceURL?.appendingPathComponent("web"),
            FileManager.default.fileExists(atPath: resURL.appendingPathComponent("overlay.html").path) {
@@ -171,5 +171,9 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
 
     func triggerMeow() {
         runJS("window.CatBridge && window.CatBridge.meow();")
+    }
+
+    func setConfig(allowSleep: Bool, allowSleepSounds: Bool, allowScrollRoll: Bool, allowShake: Bool) {
+        runJS("window.CatBridge && window.CatBridge.setConfig({allowSleep:\(allowSleep ? "true" : "false"),allowSleepSounds:\(allowSleepSounds ? "true" : "false"),allowScrollRoll:\(allowScrollRoll ? "true" : "false"),allowShake:\(allowShake ? "true" : "false")});")
     }
 }

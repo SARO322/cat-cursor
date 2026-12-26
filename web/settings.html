@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Настройки — Cat Cursor</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="cat-badge" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+            <path d="M6.5 22.5L7 9.5L13.6 14.8H22.4L29 9.5L29.5 22.5C30.8 29 25.2 33 18 33C10.8 33 5.2 29 6.5 22.5Z" fill="#050505"/>
+            <ellipse cx="13.4" cy="21.5" rx="2.4" ry="2.6" fill="#E9B53A"/>
+            <ellipse cx="22.6" cy="21.5" rx="2.4" ry="2.6" fill="#E9B53A"/>
+            <ellipse cx="13.4" cy="21.5" rx="0.9" ry="1.8" fill="#050505"/>
+            <ellipse cx="22.6" cy="21.5" rx="0.9" ry="1.8" fill="#050505"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>Cat Cursor</h1>
+            <span class="version-pill" id="app-version">v1.1.0</span>
+          </div>
+          <p class="brand-sub">Чёрный кот-курсор</p>
+        </div>
+      </div>
+
+      <label class="master-switch" title="Включить или поставить котика на паузу">
+        <span class="master-label" id="active-label">Активен</span>
+        <input type="checkbox" id="opt-enabled" checked />
+        <span class="switch-track"></span>
+      </label>
+    </header>
+
+    <main class="content">
+      <!-- First-run Launch at Startup Prompt -->
+      <section class="banner banner-startup" id="startup-banner" hidden>
+        <div class="banner-head">
+          <div class="banner-title">Запускать котика вместе с системой?</div>
+          <p class="banner-desc">Котик будет сам появляться при включении компьютера — не придётся запускать его вручную каждый раз.</p>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="startup-prompt-check" checked />
+          <span class="checkbox-box" aria-hidden="true"></span>
+          <span class="checkbox-label">Запускать Cat Cursor при входе в систему</span>
+        </label>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-primary" id="btn-startup-accept">Готово</button>
+          <button type="button" class="btn btn-ghost" id="btn-startup-later">Не сейчас</button>
+        </div>
+      </section>
+
+      <!-- Update Banner -->
+      <section class="banner banner-update" id="update-banner" hidden>
+        <div class="banner-head">
+          <div class="banner-title-row">
+            <span class="update-dot" aria-hidden="true"></span>
+            <div class="banner-title" id="update-title">Доступно обновление</div>
+          </div>
+          <p class="banner-desc" id="update-notes"></p>
+        </div>
+        <div class="progress-wrap" id="update-progress-wrap" hidden>
+          <div class="progress-bar">
+            <div class="progress-fill" id="update-progress-fill" style="width: 0%"></div>
+          </div>
+          <span class="progress-text" id="update-progress-text">0%</span>
+        </div>
+        <div class="banner-actions" id="update-actions">
+          <button type="button" class="btn btn-primary" id="btn-update-install">Обновить сейчас</button>
+          <button type="button" class="btn btn-ghost" id="btn-update-skip">Пропустить</button>
+          <button type="button" class="btn btn-link" id="btn-update-open">Релиз</button>
+        </div>
+      </section>
+
+      <!-- Appearance & Cursor -->
+      <section class="card">
+        <h2 class="card-title">Внешний вид и курсор</h2>
+
+        <div class="control-block">
+          <div class="control-head">
+            <label for="opt-scale" class="row-title">Размер котика</label>
+            <span class="value-badge" id="scale-value">1.00×</span>
+          </div>
+          <input type="range" id="opt-scale" min="0.5" max="1.8" step="0.05" value="1.0" />
+          <div class="preset-row">
+            <button type="button" class="chip" data-scale="0.75">Маленький (0.75×)</button>
+            <button type="button" class="chip" data-scale="1.0">Обычный (1.0×)</button>
+            <button type="button" class="chip" data-scale="1.35">Крупный (1.35×)</button>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Скрывать системный курсор</span>
+            <span class="row-desc">Когда курсор далеко от кота, показывается аккуратная точка-прицел</span>
+          </div>
+          <input type="checkbox" id="opt-hide-cursor" />
+          <span class="switch-track"></span>
+        </label>
+
+        <div class="divider"></div>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Клубок пряжи</span>
+            <span class="row-desc">Интерактивный клубок на рабочем столе, который кот может катать</span>
+          </div>
+          <input type="checkbox" id="opt-yarn" />
+          <span class="switch-track"></span>
+        </label>
+      </section>
+
+      <!-- Sound -->
+      <section class="card">
+        <h2 class="card-title">Звук</h2>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Звуковые эффекты</span>
+            <span class="row-desc">Мяуканье, мягкие шлепки лап, мурчание и кувырки</span>
+          </div>
+          <input type="checkbox" id="opt-sound" checked />
+          <span class="switch-track"></span>
+        </label>
+
+        <div class="divider"></div>
+
+        <div class="control-block" id="volume-block">
+          <div class="control-head">
+            <label for="opt-volume" class="row-title">Громкость</label>
+            <div class="head-right">
+              <span class="value-badge" id="volume-value">60%</span>
+              <button type="button" class="btn btn-mini" id="btn-test-meow">Мяу!</button>
+            </div>
+          </div>
+          <input type="range" id="opt-volume" min="0" max="100" step="1" value="60" />
+        </div>
+
+        <div class="divider"></div>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Сонные звуки</span>
+            <span class="row-desc">Тихие сонные мяу и мурчание, пока котик спит</span>
+          </div>
+          <input type="checkbox" id="opt-sleep-sounds" checked />
+          <span class="switch-track"></span>
+        </label>
+      </section>
+
+      <!-- Behavior -->
+      <section class="card">
+        <h2 class="card-title">Поведение</h2>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Сон при простое</span>
+            <span class="row-desc">Кот садится, ложится и засыпает, когда курсор не двигается</span>
+          </div>
+          <input type="checkbox" id="opt-allow-sleep" checked />
+          <span class="switch-track"></span>
+        </label>
+
+        <div class="divider"></div>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Кувырок при прокрутке</span>
+            <span class="row-desc">Котик сворачивается в клубок и катится при скролле колёсиком</span>
+          </div>
+          <input type="checkbox" id="opt-allow-scroll" checked />
+          <span class="switch-track"></span>
+        </label>
+
+        <div class="divider"></div>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Тряска и поглаживание</span>
+            <span class="row-desc">Мягкое поглаживание — мурчание на 360°, резкая тряска — головокружение</span>
+          </div>
+          <input type="checkbox" id="opt-allow-shake" checked />
+          <span class="switch-track"></span>
+        </label>
+
+        <div class="divider"></div>
+
+        <div class="action-row">
+          <button type="button" class="btn btn-secondary" id="btn-action-meow">Мяукнуть</button>
+          <button type="button" class="btn btn-secondary" id="btn-action-loading">Спиннер</button>
+          <button type="button" class="btn btn-ghost" id="btn-action-reset">Сбросить</button>
+        </div>
+      </section>
+
+      <!-- System & Updates -->
+      <section class="card">
+        <h2 class="card-title">Система и обновления</h2>
+
+        <label class="checkbox-row checkbox-row-card">
+          <input type="checkbox" id="opt-startup" />
+          <span class="checkbox-box" aria-hidden="true"></span>
+          <div class="row-copy">
+            <span class="row-title">Запускать вместе с системой</span>
+            <span class="row-desc">Автоматический запуск Cat Cursor при входе в ОС</span>
+          </div>
+        </label>
+
+        <div class="divider"></div>
+
+        <label class="toggle-row">
+          <div class="row-copy">
+            <span class="row-title">Автопроверка обновлений</span>
+            <span class="row-desc">Тихая проверка новых релизов на GitHub при запуске</span>
+          </div>
+          <input type="checkbox" id="opt-auto-update" checked />
+          <span class="switch-track"></span>
+        </label>
+
+        <div class="divider"></div>
+
+        <div class="update-footer-row">
+          <div class="update-status-wrap">
+            <span class="row-title">Версия приложения</span>
+            <span class="row-desc" id="update-status-text">Установлена актуальная версия</span>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btn-check-updates">Проверить</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

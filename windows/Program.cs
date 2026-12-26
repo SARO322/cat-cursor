@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.IO;
 using System.Text.Json;
 using System.Windows.Forms;
@@ -31,6 +32,11 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private readonly MouseHook _mouseHook;
     private readonly CursorHider _cursorHider;
     private readonly NotifyIcon _trayIcon;
+    private readonly UpdateService _updater;
+    private readonly System.Windows.Forms.Timer _initialUpdateTimer;
+    private readonly System.Windows.Forms.Timer _periodicUpdateTimer;
+    private readonly System.Windows.Forms.Timer? _firstRunTimer;
+    private SettingsForm? _settingsForm;
 
     // Persisted preferences (Black Cat Only)
     private bool _isEnabled = true;
@@ -39,8 +45,17 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private int _volume = 60;
     private bool _yarnVisible;
     private double _catScale = 1.0;
+    private bool _allowSleep = true;
+    private bool _allowSleepSounds = true;
+    private bool _allowScrollRoll = true;
+    private bool _allowShake = true;
+    private bool _autoCheckUpdates = true;
+    private string _skippedVersion = "";
+    private bool _startupPromptShown;
 
     // Dynamic tray menu items
+    private readonly ToolStripMenuItem _updateAvailableItem;
+    private readonly ToolStripSeparator _updateSeparator;
     private readonly ToolStripMenuItem _activeItem;
     private readonly ToolStripMenuItem _hideCursorItem;
     private readonly ToolStripMenuItem _yarnItem;
@@ -50,8 +65,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private readonly Dictionary<double, ToolStripMenuItem> _sizeItems = new();
 
     private static string SettingsPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "CatCursor",
+        OverlayForm.AppDataDir,
         "settings.json");
 
     public CatCursorAppContext()
@@ -67,28 +81,47 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _overlay.Show();
         ApplySettingsToOverlay();
 
+        _updater = new UpdateService();
+        _updater.StateChanged += OnUpdateStateChanged;
+        _updater.UpdateAvailable += OnUpdateAvailable;
+
         // Build tray menu
         var menu = new ContextMenuStrip();
         menu.Opening += (_, _) => RefreshMenuStates();
 
-        _activeItem = new ToolStripMenuItem("Cat Active", null, (_, _) => ToggleActive());
-        menu.Items.Add(_activeItem);
+        _updateAvailableItem = new ToolStripMenuItem("Доступно обновление…", null, (_, _) => OpenSettings())
+        {
+            Visible = false,
+            Font = new Font(menu.Font, FontStyle.Bold)
+        };
+        _updateSeparator = new ToolStripSeparator { Visible = false };
+        menu.Items.Add(_updateAvailableItem);
+        menu.Items.Add(_updateSeparator);
+
+        var settingsItem = new ToolStripMenuItem("Настройки…", null, (_, _) => OpenSettings())
+        {
+            Font = new Font(menu.Font, FontStyle.Bold)
+        };
+        menu.Items.Add(settingsItem);
 
         menu.Items.Add(new ToolStripSeparator());
 
-        _hideCursorItem = new ToolStripMenuItem("Hide System Cursor", null, (_, _) => ToggleHideCursor());
+        _activeItem = new ToolStripMenuItem("Кот активен", null, (_, _) => ToggleActive());
+        menu.Items.Add(_activeItem);
+
+        _hideCursorItem = new ToolStripMenuItem("Скрывать курсор", null, (_, _) => ToggleHideCursor());
         menu.Items.Add(_hideCursorItem);
 
-        _yarnItem = new ToolStripMenuItem("Yarn Ball", null, (_, _) => ToggleYarn());
+        _yarnItem = new ToolStripMenuItem("Клубок пряжи", null, (_, _) => ToggleYarn());
         menu.Items.Add(_yarnItem);
 
-        menu.Items.Add(new ToolStripMenuItem("Loading Spinner", null, (_, _) => _overlay.ToggleLoading()));
+        menu.Items.Add(new ToolStripMenuItem("Спиннер загрузки", null, (_, _) => _overlay.ToggleLoading()));
 
-        _soundItem = new ToolStripMenuItem("Sound Effects", null, (_, _) => ToggleSound());
+        _soundItem = new ToolStripMenuItem("Звуковые эффекты", null, (_, _) => ToggleSound());
         menu.Items.Add(_soundItem);
 
-        var volParent = new ToolStripMenuItem("Volume");
-        foreach (var (label, level) in new[] { ("Mute (0%)", 0), ("25%", 25), ("50%", 50), ("75%", 75), ("100%", 100) })
+        var volParent = new ToolStripMenuItem("Громкость");
+        foreach (var (label, level) in new[] { ("Выкл (0%)", 0), ("25%", 25), ("50%", 50), ("75%", 75), ("100%", 100) })
         {
             int captured = level;
             var item = new ToolStripMenuItem(label, null, (_, _) => SelectVolume(captured));
@@ -97,10 +130,10 @@ internal sealed class CatCursorAppContext : ApplicationContext
         }
         menu.Items.Add(volParent);
 
-        menu.Items.Add(new ToolStripMenuItem("Meow!", null, (_, _) => _overlay.TriggerMeow()));
+        menu.Items.Add(new ToolStripMenuItem("Мяу!", null, (_, _) => _overlay.TriggerMeow()));
 
-        var sizeParent = new ToolStripMenuItem("Cat Size");
-        foreach (var (label, scale) in new[] { ("Small (0.75×)", 0.75), ("Normal (1.0×)", 1.0), ("Large (1.35×)", 1.35) })
+        var sizeParent = new ToolStripMenuItem("Размер котика");
+        foreach (var (label, scale) in new[] { ("Маленький (0.75×)", 0.75), ("Обычный (1.0×)", 1.0), ("Крупный (1.35×)", 1.35) })
         {
             double captured = scale;
             var item = new ToolStripMenuItem(label, null, (_, _) => SelectSize(captured));
@@ -111,21 +144,24 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
         menu.Items.Add(new ToolStripSeparator());
 
-        _startupItem = new ToolStripMenuItem("Launch at Startup", null, (_, _) => ToggleLaunchAtStartup());
+        _startupItem = new ToolStripMenuItem("Запускать вместе с системой", null, (_, _) => ToggleLaunchAtStartup());
         menu.Items.Add(_startupItem);
+
+        menu.Items.Add(new ToolStripMenuItem("Проверить обновления…", null, (_, _) => CheckUpdatesManual()));
 
         menu.Items.Add(new ToolStripSeparator());
 
-        menu.Items.Add(new ToolStripMenuItem("Quit Cat Cursor", null, (_, _) => QuitApp()));
+        menu.Items.Add(new ToolStripMenuItem("Выход", null, (_, _) => QuitApp()));
 
         _trayIcon = new NotifyIcon
         {
             Icon = TrayIconFactory.CreateCatTrayIcon(),
-            Text = "Cat Cursor",
+            Text = $"Cat Cursor v{_updater.CurrentVersion}",
             ContextMenuStrip = menu,
             Visible = true
         };
-        _trayIcon.DoubleClick += (_, _) => _overlay.TriggerMeow();
+        _trayIcon.DoubleClick += (_, _) => OpenSettings();
+        _trayIcon.BalloonTipClicked += (_, _) => OpenSettings();
 
         RefreshMenuStates();
 
@@ -152,12 +188,52 @@ internal sealed class CatCursorAppContext : ApplicationContext
         {
             _cursorHider.SetHidden(true);
         }
+
+        // First-run prompt to launch at startup
+        if (!_startupPromptShown && !IsLaunchAtStartupEnabled())
+        {
+            _firstRunTimer = new System.Windows.Forms.Timer { Interval = 650 };
+            _firstRunTimer.Tick += (_, _) =>
+            {
+                _firstRunTimer.Stop();
+                OpenSettings();
+            };
+            _firstRunTimer.Start();
+        }
+
+        // Update checker timers: initial check after 8s, then every 12h
+        _initialUpdateTimer = new System.Windows.Forms.Timer { Interval = 8000 };
+        _initialUpdateTimer.Tick += (_, _) =>
+        {
+            _initialUpdateTimer.Stop();
+            if (_autoCheckUpdates)
+            {
+                _ = _updater.CheckForUpdatesAsync(manual: false, _skippedVersion);
+            }
+        };
+        _initialUpdateTimer.Start();
+
+        _periodicUpdateTimer = new System.Windows.Forms.Timer { Interval = 12 * 60 * 60 * 1000 };
+        _periodicUpdateTimer.Tick += (_, _) =>
+        {
+            if (_autoCheckUpdates)
+            {
+                _ = _updater.CheckForUpdatesAsync(manual: false, _skippedVersion);
+            }
+        };
+        _periodicUpdateTimer.Start();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            _initialUpdateTimer.Dispose();
+            _periodicUpdateTimer.Dispose();
+            _firstRunTimer?.Dispose();
+            _updater.Dispose();
+            _settingsForm?.ForceClose();
+            _settingsForm?.Dispose();
             _cursorHider.Dispose();
             _mouseHook.Dispose();
             _trayIcon.Visible = false;
@@ -168,6 +244,306 @@ internal sealed class CatCursorAppContext : ApplicationContext
         base.Dispose(disposing);
     }
 
+    // MARK: - Settings Window
+
+    private void OpenSettings()
+    {
+        if (_settingsForm == null || _settingsForm.IsDisposed)
+        {
+            _settingsForm = new SettingsForm();
+            _settingsForm.ActionReceived += OnSettingsAction;
+        }
+        PushSettingsState();
+        _settingsForm.PushUpdateState(_updater.State);
+        _settingsForm.ShowOrActivate();
+    }
+
+    private void PushSettingsState()
+    {
+        if (_settingsForm == null || _settingsForm.IsDisposed) return;
+        bool autostart = IsLaunchAtStartupEnabled();
+        _settingsForm.PushState(new
+        {
+            version = _updater.CurrentVersion,
+            platform = "windows",
+            isEnabled = _isEnabled,
+            catScale = _catScale,
+            hideCursor = _hideCursor,
+            yarnVisible = _yarnVisible,
+            soundEnabled = _soundEnabled,
+            volume = _volume,
+            allowSleep = _allowSleep,
+            allowSleepSounds = _allowSleepSounds,
+            allowScrollRoll = _allowScrollRoll,
+            allowShake = _allowShake,
+            launchAtStartup = autostart,
+            autoCheckUpdates = _autoCheckUpdates,
+            showStartupPrompt = !_startupPromptShown && !autostart
+        });
+    }
+
+    private void OnSettingsAction(string action, JsonElement payload)
+    {
+        switch (action)
+        {
+            case "ready":
+                PushSettingsState();
+                _settingsForm?.PushUpdateState(_updater.State);
+                break;
+
+            case "setSetting":
+                if (payload.TryGetProperty("key", out var keyEl) && payload.TryGetProperty("value", out var valEl))
+                {
+                    ApplySettingFromUi(keyEl.GetString() ?? "", valEl);
+                }
+                break;
+
+            case "completeStartupPrompt":
+                _startupPromptShown = true;
+                bool enable = payload.TryGetProperty("enable", out var enEl) && enEl.ValueKind == JsonValueKind.True;
+                if (enable && !IsLaunchAtStartupEnabled())
+                {
+                    SetLaunchAtStartup(true);
+                }
+                SavePreferences();
+                RefreshMenuStates();
+                PushSettingsState();
+                break;
+
+            case "triggerMeow":
+                _overlay.TriggerMeow();
+                break;
+
+            case "toggleLoading":
+                _overlay.ToggleLoading();
+                break;
+
+            case "resetSettings":
+                ResetSettings();
+                break;
+
+            case "checkUpdates":
+                _ = _updater.CheckForUpdatesAsync(manual: true, skippedVersion: null);
+                break;
+
+            case "installUpdate":
+                _ = _updater.DownloadAndInstallAsync(() =>
+                {
+                    _overlay.BeginInvoke(() => QuitApp());
+                });
+                break;
+
+            case "skipUpdate":
+                if (!string.IsNullOrEmpty(_updater.State.LatestVersion))
+                {
+                    _skippedVersion = _updater.State.LatestVersion;
+                    SavePreferences();
+                }
+                _updateAvailableItem.Visible = false;
+                _updateSeparator.Visible = false;
+                _settingsForm?.PushUpdateState(new UpdateStateDto
+                {
+                    Status = "idle",
+                    Message = "Версия пропущена. Вы всегда можете нажать «Проверить»."
+                });
+                break;
+
+            case "openReleasePage":
+                _updater.OpenReleasePage();
+                break;
+        }
+    }
+
+    private void ApplySettingFromUi(string key, JsonElement val)
+    {
+        switch (key)
+        {
+            case "isEnabled":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    SetEnabled(val.GetBoolean());
+                }
+                break;
+
+            case "catScale":
+                if (val.TryGetDouble(out double s))
+                {
+                    _catScale = Math.Clamp(s, 0.5, 1.8);
+                    _overlay.SetScale(_catScale);
+                    SavePreferences();
+                    RefreshMenuStates();
+                }
+                break;
+
+            case "hideCursor":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _hideCursor = val.GetBoolean();
+                    bool activeHide = _hideCursor && _isEnabled;
+                    _cursorHider.SetHidden(activeHide);
+                    _overlay.SetHideCursor(activeHide);
+                    SavePreferences();
+                    RefreshMenuStates();
+                }
+                break;
+
+            case "yarnVisible":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _yarnVisible = val.GetBoolean();
+                    _overlay.SetYarn(_yarnVisible);
+                    SavePreferences();
+                    RefreshMenuStates();
+                }
+                break;
+
+            case "soundEnabled":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _soundEnabled = val.GetBoolean();
+                    if (_soundEnabled && _volume == 0) _volume = 60;
+                    _overlay.SetVolume(_volume);
+                    _overlay.SetSound(_soundEnabled && _volume > 0);
+                    SavePreferences();
+                    RefreshMenuStates();
+                    PushSettingsState();
+                }
+                break;
+
+            case "volume":
+                if (val.TryGetInt32(out int v))
+                {
+                    _volume = Math.Clamp(v, 0, 100);
+                    _soundEnabled = _volume > 0;
+                    _overlay.SetVolume(_volume);
+                    _overlay.SetSound(_soundEnabled);
+                    SavePreferences();
+                    RefreshMenuStates();
+                }
+                break;
+
+            case "allowSleep":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _allowSleep = val.GetBoolean();
+                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    SavePreferences();
+                }
+                break;
+
+            case "allowSleepSounds":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _allowSleepSounds = val.GetBoolean();
+                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    SavePreferences();
+                }
+                break;
+
+            case "allowScrollRoll":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _allowScrollRoll = val.GetBoolean();
+                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    SavePreferences();
+                }
+                break;
+
+            case "allowShake":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _allowShake = val.GetBoolean();
+                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    SavePreferences();
+                }
+                break;
+
+            case "launchAtStartup":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _startupPromptShown = true;
+                    SetLaunchAtStartup(val.GetBoolean());
+                    SavePreferences();
+                    RefreshMenuStates();
+                    PushSettingsState();
+                }
+                break;
+
+            case "autoCheckUpdates":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _autoCheckUpdates = val.GetBoolean();
+                    SavePreferences();
+                }
+                break;
+        }
+    }
+
+    private void ResetSettings()
+    {
+        _isEnabled = true;
+        _hideCursor = false;
+        _soundEnabled = true;
+        _volume = 60;
+        _yarnVisible = false;
+        _catScale = 1.0;
+        _allowSleep = true;
+        _allowSleepSounds = true;
+        _allowScrollRoll = true;
+        _allowShake = true;
+        _autoCheckUpdates = true;
+        _skippedVersion = "";
+
+        _cursorHider.SetHidden(false);
+        _overlay.Show();
+        ApplySettingsToOverlay();
+        SavePreferences();
+        RefreshMenuStates();
+        PushSettingsState();
+    }
+
+    // MARK: - Updates
+
+    private void OnUpdateStateChanged(UpdateStateDto state)
+    {
+        if (!_overlay.IsDisposed && _overlay.IsHandleCreated)
+        {
+            _overlay.BeginInvoke(() =>
+            {
+                bool hasUpdate = state.Status is "available" or "downloading" or "installing";
+                _updateAvailableItem.Visible = hasUpdate;
+                _updateSeparator.Visible = hasUpdate;
+                if (hasUpdate && !string.IsNullOrEmpty(state.LatestVersion))
+                {
+                    _updateAvailableItem.Text = $"Доступно обновление v{state.LatestVersion}…";
+                }
+                _settingsForm?.PushUpdateState(state);
+            });
+        }
+    }
+
+    private void OnUpdateAvailable(string version, string notes)
+    {
+        if (!_overlay.IsDisposed && _overlay.IsHandleCreated)
+        {
+            _overlay.BeginInvoke(() =>
+            {
+                _trayIcon.BalloonTipTitle = $"Cat Cursor v{version}";
+                _trayIcon.BalloonTipText = "Доступно обновление! Нажмите, чтобы обновить котика в 1 клик.";
+                _trayIcon.BalloonTipIcon = ToolTipIcon.Info;
+                _trayIcon.ShowBalloonTip(7000);
+            });
+        }
+    }
+
+    private void CheckUpdatesManual()
+    {
+        OpenSettings();
+        _ = _updater.CheckForUpdatesAsync(manual: true, skippedVersion: null);
+    }
+
+    // MARK: - Overlay & Tray Helpers
+
     private void ApplySettingsToOverlay()
     {
         _overlay.SetScale(_catScale);
@@ -175,6 +551,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _overlay.SetVolume(_volume);
         _overlay.SetHideCursor(_hideCursor && _isEnabled);
         _overlay.SetYarn(_yarnVisible);
+        _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
         _overlay.SetEnabled(_isEnabled);
     }
 
@@ -199,9 +576,9 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _startupItem.Checked = IsLaunchAtStartupEnabled();
     }
 
-    private void ToggleActive()
+    private void SetEnabled(bool enabled)
     {
-        _isEnabled = !_isEnabled;
+        _isEnabled = enabled;
         _overlay.SetEnabled(_isEnabled);
         _overlay.SetHideCursor(_hideCursor && _isEnabled);
         if (_isEnabled)
@@ -215,7 +592,10 @@ internal sealed class CatCursorAppContext : ApplicationContext
             _overlay.Hide();
         }
         RefreshMenuStates();
+        PushSettingsState();
     }
+
+    private void ToggleActive() => SetEnabled(!_isEnabled);
 
     private void ToggleHideCursor()
     {
@@ -225,13 +605,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _overlay.SetHideCursor(activeHide);
         SavePreferences();
         RefreshMenuStates();
+        PushSettingsState();
     }
 
     private void ToggleYarn()
     {
         _yarnVisible = !_yarnVisible;
         _overlay.SetYarn(_yarnVisible);
+        SavePreferences();
         RefreshMenuStates();
+        PushSettingsState();
     }
 
     private void ToggleSound()
@@ -243,6 +626,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         if (_soundEnabled) _overlay.TriggerMeow();
         SavePreferences();
         RefreshMenuStates();
+        PushSettingsState();
     }
 
     private void SelectVolume(int level)
@@ -254,6 +638,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         if (_soundEnabled) _overlay.TriggerMeow();
         SavePreferences();
         RefreshMenuStates();
+        PushSettingsState();
     }
 
     private void SelectSize(double scale)
@@ -262,6 +647,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _overlay.SetScale(_catScale);
         SavePreferences();
         RefreshMenuStates();
+        PushSettingsState();
     }
 
     private static bool IsLaunchAtStartupEnabled()
@@ -270,14 +656,14 @@ internal sealed class CatCursorAppContext : ApplicationContext
         return key?.GetValue(StartupValueName) is string s && !string.IsNullOrEmpty(s);
     }
 
-    private void ToggleLaunchAtStartup()
+    private static void SetLaunchAtStartup(bool enable)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(StartupRegKey, true);
             if (key == null) return;
 
-            if (IsLaunchAtStartupEnabled())
+            if (!enable)
             {
                 key.DeleteValue(StartupValueName, false);
             }
@@ -292,9 +678,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
         }
         catch
         {
-            // Ignore registry errors
         }
+    }
+
+    private void ToggleLaunchAtStartup()
+    {
+        _startupPromptShown = true;
+        SetLaunchAtStartup(!IsLaunchAtStartupEnabled());
+        SavePreferences();
         RefreshMenuStates();
+        PushSettingsState();
     }
 
     private void QuitApp()
@@ -309,6 +702,14 @@ internal sealed class CatCursorAppContext : ApplicationContext
         public int Volume { get; set; } = 60;
         public bool HideCursor { get; set; }
         public double CatScale { get; set; } = 1.0;
+        public bool YarnVisible { get; set; }
+        public bool AllowSleep { get; set; } = true;
+        public bool AllowSleepSounds { get; set; } = true;
+        public bool AllowScrollRoll { get; set; } = true;
+        public bool AllowShake { get; set; } = true;
+        public bool AutoCheckUpdates { get; set; } = true;
+        public string SkippedVersion { get; set; } = "";
+        public bool StartupPromptShown { get; set; }
     }
 
     private void LoadPreferences()
@@ -321,7 +722,15 @@ internal sealed class CatCursorAppContext : ApplicationContext
             _soundEnabled = model.SoundEnabled;
             _volume = Math.Clamp(model.Volume, 0, 100);
             _hideCursor = model.HideCursor;
-            if (model.CatScale > 0.4) _catScale = model.CatScale;
+            if (model.CatScale >= 0.5 && model.CatScale <= 1.8) _catScale = model.CatScale;
+            _yarnVisible = model.YarnVisible;
+            _allowSleep = model.AllowSleep;
+            _allowSleepSounds = model.AllowSleepSounds;
+            _allowScrollRoll = model.AllowScrollRoll;
+            _allowShake = model.AllowShake;
+            _autoCheckUpdates = model.AutoCheckUpdates;
+            _skippedVersion = model.SkippedVersion ?? "";
+            _startupPromptShown = model.StartupPromptShown;
         }
         catch
         {
@@ -339,7 +748,15 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 SoundEnabled = _soundEnabled,
                 Volume = _volume,
                 HideCursor = _hideCursor,
-                CatScale = _catScale
+                CatScale = _catScale,
+                YarnVisible = _yarnVisible,
+                AllowSleep = _allowSleep,
+                AllowSleepSounds = _allowSleepSounds,
+                AllowScrollRoll = _allowScrollRoll,
+                AllowShake = _allowShake,
+                AutoCheckUpdates = _autoCheckUpdates,
+                SkippedVersion = _skippedVersion,
+                StartupPromptShown = _startupPromptShown
             };
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(model, new JsonSerializerOptions { WriteIndented = true }));
         }
