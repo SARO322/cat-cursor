@@ -39,7 +39,7 @@ public sealed class UpdateService : IDisposable
         var ver = Assembly.GetExecutingAssembly().GetName().Version;
         CurrentVersion = ver != null
             ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}"
-            : "1.1.0";
+            : "1.2.0";
 
         _http = new HttpClient
         {

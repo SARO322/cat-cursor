@@ -11,7 +11,7 @@
     <header class="topbar">
       <div class="brand">
         <div class="cat-badge" aria-hidden="true">
-          <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+          <svg viewBox="0 0 36 36" width="26" height="26" fill="none">
             <path d="M6.5 22.5L7 9.5L13.6 14.8H22.4L29 9.5L29.5 22.5C30.8 29 25.2 33 18 33C10.8 33 5.2 29 6.5 22.5Z" fill="#050505"/>
             <ellipse cx="13.4" cy="21.5" rx="2.4" ry="2.6" fill="#E9B53A"/>
             <ellipse cx="22.6" cy="21.5" rx="2.4" ry="2.6" fill="#E9B53A"/>
@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>Cat Cursor</h1>
-            <span class="version-pill" id="app-version">v1.1.0</span>
+            <span class="version-pill" id="app-version">v1.2.0</span>
           </div>
           <p class="brand-sub">Чёрный кот-курсор</p>
         </div>
@@ -75,160 +75,259 @@
         </div>
       </section>
 
-      <!-- Appearance & Cursor -->
-      <section class="card">
-        <h2 class="card-title">Внешний вид и курсор</h2>
+      <!-- 2-Column Balanced Grid -->
+      <div class="cards-grid">
+        <!-- Left Column: Appearance + Sound & Actions -->
+        <div class="col">
+          <section class="card">
+            <h2 class="card-title">Внешний вид и курсор</h2>
 
-        <div class="control-block">
-          <div class="control-head">
-            <label for="opt-scale" class="row-title">Размер котика</label>
-            <span class="value-badge" id="scale-value">1.00×</span>
-          </div>
-          <input type="range" id="opt-scale" min="0.5" max="1.8" step="0.05" value="1.0" />
-          <div class="preset-row">
-            <button type="button" class="chip" data-scale="0.75">Маленький (0.75×)</button>
-            <button type="button" class="chip" data-scale="1.0">Обычный (1.0×)</button>
-            <button type="button" class="chip" data-scale="1.35">Крупный (1.35×)</button>
-          </div>
-        </div>
-
-        <div class="divider"></div>
-
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Скрывать системный курсор</span>
-            <span class="row-desc">Когда курсор далеко от кота, показывается аккуратная точка-прицел</span>
-          </div>
-          <input type="checkbox" id="opt-hide-cursor" />
-          <span class="switch-track"></span>
-        </label>
-
-        <div class="divider"></div>
-
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Клубок пряжи</span>
-            <span class="row-desc">Интерактивный клубок на рабочем столе, который кот может катать</span>
-          </div>
-          <input type="checkbox" id="opt-yarn" />
-          <span class="switch-track"></span>
-        </label>
-      </section>
-
-      <!-- Sound -->
-      <section class="card">
-        <h2 class="card-title">Звук</h2>
-
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Звуковые эффекты</span>
-            <span class="row-desc">Мяуканье, мягкие шлепки лап, мурчание и кувырки</span>
-          </div>
-          <input type="checkbox" id="opt-sound" checked />
-          <span class="switch-track"></span>
-        </label>
-
-        <div class="divider"></div>
-
-        <div class="control-block" id="volume-block">
-          <div class="control-head">
-            <label for="opt-volume" class="row-title">Громкость</label>
-            <div class="head-right">
-              <span class="value-badge" id="volume-value">60%</span>
-              <button type="button" class="btn btn-mini" id="btn-test-meow">Мяу!</button>
+            <div class="control-block">
+              <div class="control-head">
+                <label for="opt-scale" class="row-title">Размер котика</label>
+                <span class="value-badge" id="scale-value">1.00×</span>
+              </div>
+              <input type="range" id="opt-scale" min="0.5" max="1.8" step="0.05" value="1.0" />
+              <div class="preset-row">
+                <button type="button" class="chip" data-scale="0.75">0.75×</button>
+                <button type="button" class="chip" data-scale="1.0">1.0×</button>
+                <button type="button" class="chip" data-scale="1.35">1.35×</button>
+              </div>
             </div>
-          </div>
-          <input type="range" id="opt-volume" min="0" max="100" step="1" value="60" />
+
+            <div class="divider"></div>
+
+            <div class="control-block">
+              <div class="control-head">
+                <label for="opt-opacity" class="row-title">Прозрачность</label>
+                <span class="value-badge" id="opacity-value">100%</span>
+              </div>
+              <input type="range" id="opt-opacity" min="30" max="100" step="5" value="100" />
+              <div class="preset-row">
+                <button type="button" class="chip" data-opacity="50">50%</button>
+                <button type="button" class="chip" data-opacity="75">75%</button>
+                <button type="button" class="chip" data-opacity="100">100%</button>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Скрывать системный курсор</span>
+                <span class="row-desc">Точка-прицел, когда курсор далеко от кота</span>
+              </div>
+              <input type="checkbox" id="opt-hide-cursor" />
+              <span class="switch-track"></span>
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Клубок пряжи</span>
+                <span class="row-desc">Интерактивный клубок на рабочем столе</span>
+              </div>
+              <input type="checkbox" id="opt-yarn" />
+              <span class="switch-track"></span>
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row" id="ripples-row">
+              <div class="row-copy">
+                <span class="row-title">Круги от кликов</span>
+                <span class="row-desc">Мягкая волна на экране при шлепке лапкой</span>
+              </div>
+              <input type="checkbox" id="opt-click-ripples" checked />
+              <span class="switch-track"></span>
+            </label>
+          </section>
+
+          <section class="card">
+            <h2 class="card-title">Звук и действия</h2>
+
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Звуковые эффекты</span>
+                <span class="row-desc">Мяуканье, шлепки лап, мурчание и кувырки</span>
+              </div>
+              <input type="checkbox" id="opt-sound" checked />
+              <span class="switch-track"></span>
+            </label>
+
+            <div class="divider"></div>
+
+            <div class="control-block" id="volume-block">
+              <div class="control-head">
+                <label for="opt-volume" class="row-title">Громкость</label>
+                <div class="head-right">
+                  <span class="value-badge" id="volume-value">60%</span>
+                  <button type="button" class="btn btn-mini" id="btn-test-meow">Мяу!</button>
+                </div>
+              </div>
+              <input type="range" id="opt-volume" min="0" max="100" step="1" value="60" />
+            </div>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row" id="sleep-sounds-row">
+              <div class="row-copy">
+                <span class="row-title">Сонные звуки</span>
+                <span class="row-desc">Тихие сонные мяу и мурчание во сне</span>
+              </div>
+              <input type="checkbox" id="opt-sleep-sounds" checked />
+              <span class="switch-track"></span>
+            </label>
+
+            <div class="divider"></div>
+
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary" id="btn-action-meow">Мяукнуть</button>
+              <button type="button" class="btn btn-secondary" id="btn-action-loading">Спиннер</button>
+              <button type="button" class="btn btn-ghost" id="btn-action-reset">Сбросить</button>
+            </div>
+          </section>
         </div>
 
-        <div class="divider"></div>
+        <!-- Right Column: Behavior + System & Updates -->
+        <div class="col">
+          <section class="card">
+            <h2 class="card-title">Поведение</h2>
 
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Сонные звуки</span>
-            <span class="row-desc">Тихие сонные мяу и мурчание, пока котик спит</span>
-          </div>
-          <input type="checkbox" id="opt-sleep-sounds" checked />
-          <span class="switch-track"></span>
-        </label>
-      </section>
+            <div class="control-block">
+              <div class="control-head">
+                <label for="opt-distance" class="row-title">Расстояние до курсора</label>
+                <span class="value-badge" id="distance-value">0 px</span>
+              </div>
+              <input type="range" id="opt-distance" min="0" max="100" step="5" value="0" />
+              <div class="preset-row">
+                <button type="button" class="chip" data-distance="0">Вплотную</button>
+                <button type="button" class="chip" data-distance="40">Средне</button>
+                <button type="button" class="chip" data-distance="80">Подальше</button>
+              </div>
+            </div>
 
-      <!-- Behavior -->
-      <section class="card">
-        <h2 class="card-title">Поведение</h2>
+            <div class="divider"></div>
 
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Сон при простое</span>
-            <span class="row-desc">Кот садится, ложится и засыпает, когда курсор не двигается</span>
-          </div>
-          <input type="checkbox" id="opt-allow-sleep" checked />
-          <span class="switch-track"></span>
-        </label>
+            <div class="control-block">
+              <div class="control-head">
+                <label for="opt-speed" class="row-title">Скорость следования</label>
+                <span class="value-badge" id="speed-value">1.0×</span>
+              </div>
+              <input type="range" id="opt-speed" min="0.5" max="2.0" step="0.1" value="1.0" />
+              <div class="preset-row">
+                <button type="button" class="chip" data-speed="0.6">Ленивый</button>
+                <button type="button" class="chip" data-speed="1.0">Обычный</button>
+                <button type="button" class="chip" data-speed="1.6">Шустрый</button>
+              </div>
+            </div>
 
-        <div class="divider"></div>
+            <div class="divider"></div>
 
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Кувырок при прокрутке</span>
-            <span class="row-desc">Котик сворачивается в клубок и катится при скролле колёсиком</span>
-          </div>
-          <input type="checkbox" id="opt-allow-scroll" checked />
-          <span class="switch-track"></span>
-        </label>
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Сон при простое</span>
+                <span class="row-desc">Кот садится и засыпает без движения</span>
+              </div>
+              <input type="checkbox" id="opt-allow-sleep" checked />
+              <span class="switch-track"></span>
+            </label>
 
-        <div class="divider"></div>
+            <div class="sub-control" id="sleep-delay-block">
+              <div class="control-head">
+                <label for="opt-sleep-delay" class="sub-label">Задержка до сна</label>
+                <span class="value-badge" id="sleep-delay-value">3 с</span>
+              </div>
+              <input type="range" id="opt-sleep-delay" min="2" max="60" step="1" value="3" />
+              <div class="preset-row preset-row-4">
+                <button type="button" class="chip chip-sm" data-sleep-delay="3">3 с</button>
+                <button type="button" class="chip chip-sm" data-sleep-delay="10">10 с</button>
+                <button type="button" class="chip chip-sm" data-sleep-delay="30">30 с</button>
+                <button type="button" class="chip chip-sm" data-sleep-delay="60">60 с</button>
+              </div>
+            </div>
 
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Тряска и поглаживание</span>
-            <span class="row-desc">Мягкое поглаживание — мурчание на 360°, резкая тряска — головокружение</span>
-          </div>
-          <input type="checkbox" id="opt-allow-shake" checked />
-          <span class="switch-track"></span>
-        </label>
+            <div class="divider"></div>
 
-        <div class="divider"></div>
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Реакция на клики</span>
+                <span class="row-desc">Шлепки лапкой по левому, правому и среднему клику</span>
+              </div>
+              <input type="checkbox" id="opt-allow-click" checked />
+              <span class="switch-track"></span>
+            </label>
 
-        <div class="action-row">
-          <button type="button" class="btn btn-secondary" id="btn-action-meow">Мяукнуть</button>
-          <button type="button" class="btn btn-secondary" id="btn-action-loading">Спиннер</button>
-          <button type="button" class="btn btn-ghost" id="btn-action-reset">Сбросить</button>
+            <div class="divider"></div>
+
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Кувырок при прокрутке</span>
+                <span class="row-desc">Сворачивается в клубок при скролле колёсиком</span>
+              </div>
+              <input type="checkbox" id="opt-allow-scroll" checked />
+              <span class="switch-track"></span>
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Тряска и поглаживание</span>
+                <span class="row-desc">Мурчание при поглаживании, звёздочки при тряске</span>
+              </div>
+              <input type="checkbox" id="opt-allow-shake" checked />
+              <span class="switch-track"></span>
+            </label>
+
+            <div class="divider"></div>
+
+            <label class="toggle-row">
+              <div class="row-copy">
+                <span class="row-title">Спокойный режим</span>
+                <span class="row-desc">Мягкие анимации без бега, прыжков и вращений</span>
+              </div>
+              <input type="checkbox" id="opt-reduced-motion" />
+              <span class="switch-track"></span>
+            </label>
+          </section>
         </div>
-      </section>
+      </div>
 
-      <!-- System & Updates -->
-      <section class="card">
+      <!-- Full-width Compact System & Updates Bar -->
+      <section class="card card-system">
         <h2 class="card-title">Система и обновления</h2>
+        <div class="system-grid">
+          <label class="checkbox-row checkbox-row-card">
+            <input type="checkbox" id="opt-startup" />
+            <span class="checkbox-box" aria-hidden="true"></span>
+            <div class="row-copy">
+              <span class="row-title">Запускать с системой</span>
+              <span class="row-desc">Автозапуск при входе в ОС</span>
+            </div>
+          </label>
 
-        <label class="checkbox-row checkbox-row-card">
-          <input type="checkbox" id="opt-startup" />
-          <span class="checkbox-box" aria-hidden="true"></span>
-          <div class="row-copy">
-            <span class="row-title">Запускать вместе с системой</span>
-            <span class="row-desc">Автоматический запуск Cat Cursor при входе в ОС</span>
+          <div class="v-divider" aria-hidden="true"></div>
+
+          <label class="toggle-row">
+            <div class="row-copy">
+              <span class="row-title">Автообновления</span>
+              <span class="row-desc">Проверка релизов на GitHub</span>
+            </div>
+            <input type="checkbox" id="opt-auto-update" checked />
+            <span class="switch-track"></span>
+          </label>
+
+          <div class="v-divider" aria-hidden="true"></div>
+
+          <div class="update-footer-row">
+            <div class="update-status-wrap">
+              <span class="row-title">Версия</span>
+              <span class="row-desc" id="update-status-text">Актуальная версия</span>
+            </div>
+            <button type="button" class="btn btn-secondary" id="btn-check-updates">Проверить</button>
           </div>
-        </label>
-
-        <div class="divider"></div>
-
-        <label class="toggle-row">
-          <div class="row-copy">
-            <span class="row-title">Автопроверка обновлений</span>
-            <span class="row-desc">Тихая проверка новых релизов на GitHub при запуске</span>
-          </div>
-          <input type="checkbox" id="opt-auto-update" checked />
-          <span class="switch-track"></span>
-        </label>
-
-        <div class="divider"></div>
-
-        <div class="update-footer-row">
-          <div class="update-status-wrap">
-            <span class="row-title">Версия приложения</span>
-            <span class="row-desc" id="update-status-text">Установлена актуальная версия</span>
-          </div>
-          <button type="button" class="btn btn-secondary" id="btn-check-updates">Проверить</button>
         </div>
       </section>
     </main>

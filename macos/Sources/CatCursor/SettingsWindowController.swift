@@ -11,7 +11,7 @@ final class SettingsWindowController: NSObject, WKNavigationDelegate, WKScriptMe
     var onAction: ((String, [String: Any]) -> Void)?
 
     override init() {
-        let rect = NSRect(x: 0, y: 0, width: 476, height: 680)
+        let rect = NSRect(x: 0, y: 0, width: 860, height: 730)
         let window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .miniaturizable],

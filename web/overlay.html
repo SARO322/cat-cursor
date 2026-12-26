@@ -32,7 +32,9 @@
 
       let enabled = true;
       let userScale = 1.0;
+      let catOpacity = 100;
       let hideCursor = false;
+      let showClickRipples = true;
       let yarnVisible = false;
       let draggingYarn = false;
       let yarnDragTime = 0;
@@ -78,7 +80,9 @@
       controller.on('hit', ({ side, x, y }) => {
         audio.paw(side);
         const sc = effectiveScale();
-        ripples.push({ x, y, t: 0, s: side === 'both' ? sc * 1.4 : sc });
+        if (showClickRipples) {
+          ripples.push({ x, y, t: 0, s: side === 'both' ? sc * 1.4 : sc });
+        }
 
         if (!yarnVisible) return;
         const b = yarn.b;
@@ -306,6 +310,14 @@
         },
         setConfig(cfg) {
           if (cfg && typeof cfg === 'object') {
+            if (cfg.catOpacity !== undefined && Number.isFinite(+cfg.catOpacity)) {
+              catOpacity = Math.max(30, Math.min(100, Math.round(+cfg.catOpacity)));
+              canvas.style.opacity = String(catOpacity / 100);
+            }
+            if (cfg.showClickRipples !== undefined) {
+              showClickRipples = !!cfg.showClickRipples;
+              if (!showClickRipples) ripples.length = 0;
+            }
             controller.setConfig(cfg);
           }
         },

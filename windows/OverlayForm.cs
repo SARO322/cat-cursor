@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -356,14 +357,11 @@ public sealed class OverlayForm : Form
     public void TriggerMeow() =>
         RunJS("window.CatBridge && window.CatBridge.meow();");
 
-    public void SetConfig(bool allowSleep, bool allowSleepSounds, bool allowScrollRoll, bool allowShake) =>
-        RunJS(
-            "window.CatBridge && window.CatBridge.setConfig({" +
-            $"allowSleep:{(allowSleep ? "true" : "false")}," +
-            $"allowSleepSounds:{(allowSleepSounds ? "true" : "false")}," +
-            $"allowScrollRoll:{(allowScrollRoll ? "true" : "false")}," +
-            $"allowShake:{(allowShake ? "true" : "false")}" +
-            "});");
+    public void SetConfig(object config)
+    {
+        string json = JsonSerializer.Serialize(config);
+        RunJS($"window.CatBridge && window.CatBridge.setConfig({json});");
+    }
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 

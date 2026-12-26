@@ -21,19 +21,41 @@
     btnUpdateInstall: $('btn-update-install'),
     btnUpdateSkip: $('btn-update-skip'),
     btnUpdateOpen: $('btn-update-open'),
+
     scale: $('opt-scale'),
     scaleValue: $('scale-value'),
     scaleChips: Array.from(document.querySelectorAll('[data-scale]')),
+    opacity: $('opt-opacity'),
+    opacityValue: $('opacity-value'),
+    opacityChips: Array.from(document.querySelectorAll('[data-opacity]')),
     hideCursor: $('opt-hide-cursor'),
     yarn: $('opt-yarn'),
+    clickRipples: $('opt-click-ripples'),
+    ripplesRow: $('ripples-row'),
+
+    distance: $('opt-distance'),
+    distanceValue: $('distance-value'),
+    distanceChips: Array.from(document.querySelectorAll('[data-distance]')),
+    speed: $('opt-speed'),
+    speedValue: $('speed-value'),
+    speedChips: Array.from(document.querySelectorAll('[data-speed]')),
+    allowSleep: $('opt-allow-sleep'),
+    sleepDelay: $('opt-sleep-delay'),
+    sleepDelayValue: $('sleep-delay-value'),
+    sleepDelayBlock: $('sleep-delay-block'),
+    sleepDelayChips: Array.from(document.querySelectorAll('[data-sleep-delay]')),
+    allowClick: $('opt-allow-click'),
+    allowScroll: $('opt-allow-scroll'),
+    allowShake: $('opt-allow-shake'),
+    reducedMotion: $('opt-reduced-motion'),
+
     sound: $('opt-sound'),
     volume: $('opt-volume'),
     volumeValue: $('volume-value'),
     volumeBlock: $('volume-block'),
     sleepSounds: $('opt-sleep-sounds'),
-    allowSleep: $('opt-allow-sleep'),
-    allowScroll: $('opt-allow-scroll'),
-    allowShake: $('opt-allow-shake'),
+    sleepSoundsRow: $('sleep-sounds-row'),
+
     startup: $('opt-startup'),
     autoUpdate: $('opt-auto-update'),
     updateStatusText: $('update-status-text'),
@@ -45,12 +67,19 @@
   };
 
   let state = {
-    version: '1.1.0',
+    version: '1.2.0',
     platform: 'browser',
     isEnabled: true,
     catScale: 1.0,
+    catOpacity: 100,
     hideCursor: false,
     yarnVisible: false,
+    showClickRipples: true,
+    cursorDistance: 0,
+    followSpeed: 1.0,
+    sleepDelay: 3,
+    allowClickSwat: true,
+    reducedMotion: false,
     soundEnabled: true,
     volume: 60,
     allowSleep: true,
@@ -107,10 +136,11 @@
   }
 
   function renderState() {
-    el.version.textContent = 'v' + String(state.version || '1.1.0').replace(/^v/i, '');
+    el.version.textContent = 'v' + String(state.version || '1.2.0').replace(/^v/i, '');
     el.enabled.checked = !!state.isEnabled;
     el.activeLabel.textContent = state.isEnabled ? 'Активен' : 'Пауза';
 
+    // Appearance
     const scale = Math.max(0.5, Math.min(1.8, Number(state.catScale) || 1.0));
     el.scale.value = scale.toFixed(2);
     el.scaleValue.textContent = scale.toFixed(2) + '×';
@@ -119,9 +149,52 @@
       chip.classList.toggle('active', Math.abs(target - scale) < 0.03);
     });
 
+    const opacity = Math.max(30, Math.min(100, Math.round(Number(state.catOpacity ?? 100))));
+    el.opacity.value = String(opacity);
+    el.opacityValue.textContent = opacity + '%';
+    el.opacityChips.forEach((chip) => {
+      const target = Number(chip.getAttribute('data-opacity'));
+      chip.classList.toggle('active', Math.abs(target - opacity) <= 2);
+    });
+
     el.hideCursor.checked = !!state.hideCursor;
     el.yarn.checked = !!state.yarnVisible;
+    el.clickRipples.checked = !!state.showClickRipples;
+    el.ripplesRow.classList.toggle('disabled', !state.allowClickSwat);
 
+    // Behavior
+    const dist = Math.max(0, Math.min(100, Math.round(Number(state.cursorDistance) || 0)));
+    el.distance.value = String(dist);
+    el.distanceValue.textContent = dist === 0 ? '0 px' : dist + ' px';
+    el.distanceChips.forEach((chip) => {
+      const target = Number(chip.getAttribute('data-distance'));
+      chip.classList.toggle('active', Math.abs(target - dist) <= 2);
+    });
+
+    const speed = Math.max(0.5, Math.min(2.0, Number(state.followSpeed) || 1.0));
+    el.speed.value = speed.toFixed(1);
+    el.speedValue.textContent = speed.toFixed(1) + '×';
+    el.speedChips.forEach((chip) => {
+      const target = Number(chip.getAttribute('data-speed'));
+      chip.classList.toggle('active', Math.abs(target - speed) < 0.06);
+    });
+
+    el.allowSleep.checked = !!state.allowSleep;
+    const sleepDelay = Math.max(2, Math.min(60, Math.round(Number(state.sleepDelay) || 3)));
+    el.sleepDelay.value = String(sleepDelay);
+    el.sleepDelayValue.textContent = sleepDelay + ' с';
+    el.sleepDelayBlock.classList.toggle('disabled', !state.allowSleep);
+    el.sleepDelayChips.forEach((chip) => {
+      const target = Number(chip.getAttribute('data-sleep-delay'));
+      chip.classList.toggle('active', target === sleepDelay);
+    });
+
+    el.allowClick.checked = !!state.allowClickSwat;
+    el.allowScroll.checked = !!state.allowScrollRoll;
+    el.allowShake.checked = !!state.allowShake;
+    el.reducedMotion.checked = !!state.reducedMotion;
+
+    // Sound
     el.sound.checked = !!state.soundEnabled;
     const vol = Math.max(0, Math.min(100, Math.round(Number(state.volume) || 0)));
     el.volume.value = String(vol);
@@ -129,10 +202,9 @@
     el.volumeBlock.classList.toggle('disabled', !state.soundEnabled);
 
     el.sleepSounds.checked = !!state.allowSleepSounds;
-    el.allowSleep.checked = !!state.allowSleep;
-    el.allowScroll.checked = !!state.allowScrollRoll;
-    el.allowShake.checked = !!state.allowShake;
+    el.sleepSoundsRow.classList.toggle('disabled', !state.soundEnabled || !state.allowSleep);
 
+    // System
     el.startup.checked = !!state.launchAtStartup;
     el.autoUpdate.checked = !!state.autoCheckUpdates;
 
@@ -212,31 +284,44 @@
   // Bind UI events
   el.enabled.addEventListener('change', () => updateSetting('isEnabled', el.enabled.checked));
 
-  el.scale.addEventListener('input', () => {
-    const val = parseFloat(el.scale.value);
-    updateSetting('catScale', val);
+  el.scale.addEventListener('input', () => updateSetting('catScale', parseFloat(el.scale.value)));
+  el.scaleChips.forEach((chip) => {
+    chip.addEventListener('click', () => updateSetting('catScale', parseFloat(chip.getAttribute('data-scale'))));
   });
 
-  el.scaleChips.forEach((chip) => {
-    chip.addEventListener('click', () => {
-      const val = parseFloat(chip.getAttribute('data-scale'));
-      updateSetting('catScale', val);
-    });
+  el.opacity.addEventListener('input', () => updateSetting('catOpacity', parseInt(el.opacity.value, 10)));
+  el.opacityChips.forEach((chip) => {
+    chip.addEventListener('click', () => updateSetting('catOpacity', parseInt(chip.getAttribute('data-opacity'), 10)));
   });
 
   el.hideCursor.addEventListener('change', () => updateSetting('hideCursor', el.hideCursor.checked));
   el.yarn.addEventListener('change', () => updateSetting('yarnVisible', el.yarn.checked));
+  el.clickRipples.addEventListener('change', () => updateSetting('showClickRipples', el.clickRipples.checked));
 
-  el.sound.addEventListener('change', () => updateSetting('soundEnabled', el.sound.checked));
-  el.volume.addEventListener('input', () => {
-    const vol = parseInt(el.volume.value, 10);
-    updateSetting('volume', vol);
+  el.distance.addEventListener('input', () => updateSetting('cursorDistance', parseInt(el.distance.value, 10)));
+  el.distanceChips.forEach((chip) => {
+    chip.addEventListener('click', () => updateSetting('cursorDistance', parseInt(chip.getAttribute('data-distance'), 10)));
   });
 
-  el.sleepSounds.addEventListener('change', () => updateSetting('allowSleepSounds', el.sleepSounds.checked));
+  el.speed.addEventListener('input', () => updateSetting('followSpeed', parseFloat(el.speed.value)));
+  el.speedChips.forEach((chip) => {
+    chip.addEventListener('click', () => updateSetting('followSpeed', parseFloat(chip.getAttribute('data-speed'))));
+  });
+
   el.allowSleep.addEventListener('change', () => updateSetting('allowSleep', el.allowSleep.checked));
+  el.sleepDelay.addEventListener('input', () => updateSetting('sleepDelay', parseInt(el.sleepDelay.value, 10)));
+  el.sleepDelayChips.forEach((chip) => {
+    chip.addEventListener('click', () => updateSetting('sleepDelay', parseInt(chip.getAttribute('data-sleep-delay'), 10)));
+  });
+
+  el.allowClick.addEventListener('change', () => updateSetting('allowClickSwat', el.allowClick.checked));
   el.allowScroll.addEventListener('change', () => updateSetting('allowScrollRoll', el.allowScroll.checked));
   el.allowShake.addEventListener('change', () => updateSetting('allowShake', el.allowShake.checked));
+  el.reducedMotion.addEventListener('change', () => updateSetting('reducedMotion', el.reducedMotion.checked));
+
+  el.sound.addEventListener('change', () => updateSetting('soundEnabled', el.sound.checked));
+  el.volume.addEventListener('input', () => updateSetting('volume', parseInt(el.volume.value, 10)));
+  el.sleepSounds.addEventListener('change', () => updateSetting('allowSleepSounds', el.sleepSounds.checked));
 
   el.startup.addEventListener('change', () => {
     state.showStartupPrompt = false;
@@ -287,10 +372,6 @@
   };
 
   // Initial render + notify host that UI is ready
-  if (!hasNativeHost()) {
-    // Helpful preview state when opened directly in a browser
-    state.showStartupPrompt = true;
-  }
   renderState();
   renderUpdateState();
   postToHost('ready');

@@ -45,6 +45,13 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private int _volume = 60;
     private bool _yarnVisible;
     private double _catScale = 1.0;
+    private int _catOpacity = 100;
+    private bool _showClickRipples = true;
+    private int _cursorDistance;
+    private double _followSpeed = 1.0;
+    private int _sleepDelay = 3;
+    private bool _allowClickSwat = true;
+    private bool _reducedMotion;
     private bool _allowSleep = true;
     private bool _allowSleepSounds = true;
     private bool _allowScrollRoll = true;
@@ -268,8 +275,15 @@ internal sealed class CatCursorAppContext : ApplicationContext
             platform = "windows",
             isEnabled = _isEnabled,
             catScale = _catScale,
+            catOpacity = _catOpacity,
             hideCursor = _hideCursor,
             yarnVisible = _yarnVisible,
+            showClickRipples = _showClickRipples,
+            cursorDistance = _cursorDistance,
+            followSpeed = _followSpeed,
+            sleepDelay = _sleepDelay,
+            allowClickSwat = _allowClickSwat,
+            reducedMotion = _reducedMotion,
             soundEnabled = _soundEnabled,
             volume = _volume,
             allowSleep = _allowSleep,
@@ -426,7 +440,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
                     _allowSleep = val.GetBoolean();
-                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    PushConfigToOverlay();
                     SavePreferences();
                 }
                 break;
@@ -435,7 +449,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
                     _allowSleepSounds = val.GetBoolean();
-                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    PushConfigToOverlay();
                     SavePreferences();
                 }
                 break;
@@ -444,7 +458,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
                     _allowScrollRoll = val.GetBoolean();
-                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    PushConfigToOverlay();
                     SavePreferences();
                 }
                 break;
@@ -453,7 +467,70 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
                     _allowShake = val.GetBoolean();
-                    _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "catOpacity":
+                if (val.TryGetInt32(out int op))
+                {
+                    _catOpacity = Math.Clamp(op, 30, 100);
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "showClickRipples":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _showClickRipples = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "cursorDistance":
+                if (val.TryGetInt32(out int dist))
+                {
+                    _cursorDistance = Math.Clamp(dist, 0, 100);
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "followSpeed":
+                if (val.TryGetDouble(out double spd))
+                {
+                    _followSpeed = Math.Clamp(spd, 0.5, 2.0);
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "sleepDelay":
+                if (val.TryGetInt32(out int delay))
+                {
+                    _sleepDelay = Math.Clamp(delay, 2, 60);
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "allowClickSwat":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _allowClickSwat = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "reducedMotion":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _reducedMotion = val.GetBoolean();
+                    PushConfigToOverlay();
                     SavePreferences();
                 }
                 break;
@@ -487,6 +564,13 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _volume = 60;
         _yarnVisible = false;
         _catScale = 1.0;
+        _catOpacity = 100;
+        _showClickRipples = true;
+        _cursorDistance = 0;
+        _followSpeed = 1.0;
+        _sleepDelay = 3;
+        _allowClickSwat = true;
+        _reducedMotion = false;
         _allowSleep = true;
         _allowSleepSounds = true;
         _allowScrollRoll = true;
@@ -544,6 +628,24 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
     // MARK: - Overlay & Tray Helpers
 
+    private void PushConfigToOverlay()
+    {
+        _overlay.SetConfig(new
+        {
+            allowSleep = _allowSleep,
+            allowSleepSounds = _allowSleepSounds,
+            allowScrollRoll = _allowScrollRoll,
+            allowShake = _allowShake,
+            catOpacity = _catOpacity,
+            showClickRipples = _showClickRipples,
+            cursorDistance = _cursorDistance,
+            followSpeed = _followSpeed,
+            sleepDelay = _sleepDelay,
+            allowClickSwat = _allowClickSwat,
+            reducedMotion = _reducedMotion
+        });
+    }
+
     private void ApplySettingsToOverlay()
     {
         _overlay.SetScale(_catScale);
@@ -551,7 +653,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _overlay.SetVolume(_volume);
         _overlay.SetHideCursor(_hideCursor && _isEnabled);
         _overlay.SetYarn(_yarnVisible);
-        _overlay.SetConfig(_allowSleep, _allowSleepSounds, _allowScrollRoll, _allowShake);
+        PushConfigToOverlay();
         _overlay.SetEnabled(_isEnabled);
     }
 
@@ -702,7 +804,14 @@ internal sealed class CatCursorAppContext : ApplicationContext
         public int Volume { get; set; } = 60;
         public bool HideCursor { get; set; }
         public double CatScale { get; set; } = 1.0;
+        public int CatOpacity { get; set; } = 100;
         public bool YarnVisible { get; set; }
+        public bool ShowClickRipples { get; set; } = true;
+        public int CursorDistance { get; set; }
+        public double FollowSpeed { get; set; } = 1.0;
+        public int SleepDelay { get; set; } = 3;
+        public bool AllowClickSwat { get; set; } = true;
+        public bool ReducedMotion { get; set; }
         public bool AllowSleep { get; set; } = true;
         public bool AllowSleepSounds { get; set; } = true;
         public bool AllowScrollRoll { get; set; } = true;
@@ -723,7 +832,14 @@ internal sealed class CatCursorAppContext : ApplicationContext
             _volume = Math.Clamp(model.Volume, 0, 100);
             _hideCursor = model.HideCursor;
             if (model.CatScale >= 0.5 && model.CatScale <= 1.8) _catScale = model.CatScale;
+            _catOpacity = Math.Clamp(model.CatOpacity, 30, 100);
             _yarnVisible = model.YarnVisible;
+            _showClickRipples = model.ShowClickRipples;
+            _cursorDistance = Math.Clamp(model.CursorDistance, 0, 100);
+            if (model.FollowSpeed >= 0.5 && model.FollowSpeed <= 2.0) _followSpeed = model.FollowSpeed;
+            _sleepDelay = Math.Clamp(model.SleepDelay, 2, 60);
+            _allowClickSwat = model.AllowClickSwat;
+            _reducedMotion = model.ReducedMotion;
             _allowSleep = model.AllowSleep;
             _allowSleepSounds = model.AllowSleepSounds;
             _allowScrollRoll = model.AllowScrollRoll;
@@ -749,7 +865,14 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 Volume = _volume,
                 HideCursor = _hideCursor,
                 CatScale = _catScale,
+                CatOpacity = _catOpacity,
                 YarnVisible = _yarnVisible,
+                ShowClickRipples = _showClickRipples,
+                CursorDistance = _cursorDistance,
+                FollowSpeed = _followSpeed,
+                SleepDelay = _sleepDelay,
+                AllowClickSwat = _allowClickSwat,
+                ReducedMotion = _reducedMotion,
                 AllowSleep = _allowSleep,
                 AllowSleepSounds = _allowSleepSounds,
                 AllowScrollRoll = _allowScrollRoll,

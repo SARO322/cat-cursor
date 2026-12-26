@@ -28,7 +28,7 @@ public sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(476, 680);
+        ClientSize = new Size(860, 730);
         BackColor = Color.FromArgb(234, 234, 234);
 
         _webView = new WebView2

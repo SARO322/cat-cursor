@@ -367,6 +367,18 @@
       allowSleepSounds: true,
       allowScrollRoll: true,
       allowShake: true,
+      allowClickSwat: true,
+      sleepDelay: 3,
+      cursorDistance: 0,
+      followSpeed: 1.0,
+    };
+
+    const getFollowReach = () => reach + clamp(Number(config.cursorDistance) || 0, 0, 100) / max(scale, 0.25);
+    const getFollowSpeed = () => clamp(Number(config.followSpeed) || 1.0, 0.5, 2.0);
+    const getSleepTimings = () => {
+      const sleepAfter = clamp(Number(config.sleepDelay) || 3, 2, 60);
+      const sitAfter = min(2.5, max(0.8, sleepAfter * 0.4));
+      return { sitAfter, sleepAfter };
     };
 
     let clockMs = 0;
@@ -478,8 +490,10 @@
     }
 
     function triggerDash() {
-      const dist = hypot(toWorldX(pointer.x) - root.x, toWorldZ(pointer.y) - root.z) - reach;
-      dash = { v: 0, max: clamp(dist / TUNE.dash, 500, 9000) };
+      const followDist = getFollowReach();
+      const effDash = TUNE.dash / getFollowSpeed();
+      const dist = hypot(toWorldX(pointer.x) - root.x, toWorldZ(pointer.y) - root.z) - followDist;
+      dash = { v: 0, max: clamp(dist / effDash, 500, 9000) };
     }
 
     function pointerMove(x, y, tMs) {
@@ -594,6 +608,10 @@
       wakeSlop = 0;
 
       if (clipState.name === 'spinFall' || (grabState && grabState.on)) return;
+      if (!config.allowClickSwat) {
+        if (isRestClip(clipState.name)) wakeFromRest(false);
+        return;
+      }
       if (dashSwatQueue) {
         dashSwatQueue.push(side);
         if (dashSwatQueue.length > 3) dashSwatQueue.shift();
@@ -679,9 +697,10 @@
     function bestFrontFacingYaw() {
       const cur = wrap(yaw);
       const lo = -1.35, hi = -0.5;
+      const followDist = getFollowReach();
       const edgePenalty = (ang) => {
-        const sx = toScreenX(toWorldX(pointer.x) - reach * sin(ang));
-        const sy = toScreenY(toWorldZ(pointer.y) - reach * cos(ang));
+        const sx = toScreenX(toWorldX(pointer.x) - followDist * sin(ang));
+        const sy = toScreenY(toWorldZ(pointer.y) - followDist * cos(ang));
         return 0.06 * max(0, 20 - sx / scale, sx / scale - (boundW / scale - 20)) + (sy > 60 * scale && sy < boundH ? 0 : 50);
       };
       if (cur > lo && cur < hi && !edgePenalty(cur)) return cur;
@@ -699,7 +718,8 @@
 
     function enterRestClip(name) {
       pendingRestState = null;
-      idleSec = name === 'sleep' ? TUNE.sleepAfter : TUNE.sitAfter;
+      const timings = getSleepTimings();
+      idleSec = name === 'sleep' ? timings.sleepAfter : timings.sitAfter;
       switchClip(name, name === 'lieDown' ? 0.16 : 0.32);
     }
 
@@ -827,9 +847,14 @@
       let dz = goal.z - root.z;
       let dist = hypot(dx, dz) || 1e-6;
       const ptrSpeed = hypot(goalVel.x, goalVel.z * TILT_POW);
+      const followDist = getFollowReach();
+      const spdMult = getFollowSpeed();
+      const effTow = max(0.008, TUNE.tow / spdMult);
+      const effTowMax = max(10, TUNE.towMax / Math.sqrt(spdMult));
+      const effBack = TUNE.back * spdMult;
 
       if (!isChasing && backPressure > 7 && ptrSpeed > 110 && !holdBlend && !autoTurn) isChasing = true;
-      if (isChasing && (ptrSpeed < 70 || holdBlend || dx * goalVel.x + dz * goalVel.z > 0.3 * reach * hypot(goalVel.x, goalVel.z))) {
+      if (isChasing && (ptrSpeed < 70 || holdBlend || dx * goalVel.x + dz * goalVel.z > 0.3 * followDist * hypot(goalVel.x, goalVel.z))) {
         isChasing = false;
       }
 
@@ -837,7 +862,7 @@
       let lx = goalVel.x * leadSec;
       let lz = goalVel.z * leadSec;
       const lMag = hypot(lx, lz);
-      const maxLead = 1.6 * reach;
+      const maxLead = 1.6 * followDist;
       if (lMag > maxLead) {
         lx *= maxLead / lMag;
         lz *= maxLead / lMag;
@@ -849,7 +874,7 @@
         desiredYaw = wrap(desiredYaw + clamp(wrap(autoTurn.to - desiredYaw), -autoTurn.w * dt, autoTurn.w * dt));
       } else if (isChasing) {
         desiredYaw = atan2(goalVel.x, goalVel.z);
-      } else if (holdBlend < 0.3 && hypot(ax, az) > mix(0.45, 0.2, ss(150, 420, ptrSpeed)) * reach) {
+      } else if (holdBlend < 0.3 && hypot(ax, az) > mix(0.45, 0.2, ss(150, 420, ptrSpeed)) * followDist) {
         desiredYaw = atan2(ax, az);
       }
 
@@ -865,21 +890,21 @@
 
       const prevX = root.x, prevZ = root.z;
       if (autoTurn) {
-        const tx = goal.x - reach * sin(yaw) - root.x;
-        const tz = goal.z - reach * cos(yaw) - root.z;
+        const tx = goal.x - followDist * sin(yaw) - root.x;
+        const tz = goal.z - followDist * cos(yaw) - root.z;
         const step = min(1, (700 * dt) / (hypot(tx, tz) || 1));
         root.x += tx * step;
         root.z += tz * step;
-      } else if (dist > reach) {
-        const excess = dist - reach;
+      } else if (dist > followDist) {
+        const excess = dist - followDist;
         let remain;
         if (dash) {
-          dash.max = max(dash.max, excess / 0.35);
+          dash.max = max(dash.max, excess / (0.35 / spdMult));
           dash.v = min(dash.v + (dash.max / 0.07) * dt, dash.max, excess / 0.055 + 40);
           remain = max(0, excess - dash.v * dt);
           if (remain < 5) dash = null;
         } else {
-          remain = min(excess * exp(-dt / TUNE.tow), TUNE.towMax);
+          remain = min(excess * exp(-dt / effTow), effTowMax);
         }
         root.x += (dx / dist) * (excess - remain);
         root.z += (dz / dist) * (excess - remain);
@@ -892,16 +917,16 @@
         dz = goal.z - root.z;
         dist = hypot(dx, dz) || 1e-6;
         const sy = sin(yaw), cy = cos(yaw);
-        const frontAlign = dist < 0.45 * reach ? 1 : ss(-0.1, 0.7, (dx * sy + dz * cy) / dist);
-        const rx = dx - reach * sy;
-        const rz = dz - reach * cy;
+        const frontAlign = dist < 0.45 * followDist ? 1 : ss(-0.1, 0.7, (dx * sy + dz * cy) / dist);
+        const rx = dx - followDist * sy;
+        const rz = dz - followDist * cy;
         const rLen = hypot(rx, rz);
         const backSpeed =
-          TUNE.back *
+          effBack *
           (rLen / (hypot(rx, rz * TILT_POW) || 1)) *
           frontAlign *
           (1 - 0.92 * ss(260, 700, ptrSpeed)) *
-          (dist < reach + 0.5 ? 1 : 0.4) *
+          (dist < followDist + 0.5 ? 1 : 0.4) *
           (isChasing ? 0.15 : 1);
         const pushK = ss(4, 13, backPressure) * (1 - ss(95, 125, ptrSpeed));
         const fwdVel = goalVel.x * sy + goalVel.z * cy;
@@ -1049,12 +1074,13 @@
       const lx = goalX + goalVel.x * TUNE.look - root.x;
       const lz = goalZ + goalVel.z * TUNE.look - root.z;
       const lookDist = hypot(lx, lz);
+      const followDist = getFollowReach();
       let targetHeadYaw = 0, targetEyeX = 0, targetEyeY = 0;
-      if (isFree && lookDist > 0.5 * reach) {
+      if (isFree && lookDist > 0.5 * followDist) {
         const relAng = wrap(atan2(lx, lz) - yaw);
         targetHeadYaw = clamp(relAng, -0.85, 0.85) * (abs(relAng) > 2.6 ? 0.3 : 1);
         targetEyeX = clamp(relAng * 1.4, -1, 1);
-        targetEyeY = -clamp((reach - lookDist) / reach, 0, 0.6) + 0.35 * (activeSwat ? 1 : 0) * -1;
+        targetEyeY = -clamp((followDist - lookDist) / followDist, 0, 0.6) + 0.35 * (activeSwat ? 1 : 0) * -1;
       }
       const kLook = 1 - exp(-dt / 0.055);
       headLook.yaw += (targetHeadYaw * 0.8 - headLook.yaw) * kLook;
@@ -1321,7 +1347,7 @@
           wakeFromRest(movedFromAnchor > TUNE.runWakePx || ptrSpeedPx > 260 || loadingActive);
         } else if (cur.name === 'lieDown' && cur.t >= 1) {
           switchClip('sleep', 0.05);
-        } else if (cur.name === 'sit' && config.allowSleep && idleSec > TUNE.sleepAfter) {
+        } else if (cur.name === 'sit' && config.allowSleep && idleSec > getSleepTimings().sleepAfter) {
           switchClip('lieDown', 0.12, facts.sitAt);
         } else if (cur.name === 'sleep') {
           sleepSec += dt;
@@ -1423,7 +1449,7 @@
       }
 
       if (pendingRestState && (pointerMoved || clipState.name !== 'idle')) pendingRestState = null;
-      if (pendingRestState && !autoTurn && hypot(ptrWX - root.x - reach * sin(yaw), ptrWZ - root.z - reach * cos(yaw)) < 6) {
+      if (pendingRestState && !autoTurn && hypot(ptrWX - root.x - getFollowReach() * sin(yaw), ptrWZ - root.z - getFollowReach() * cos(yaw)) < 6) {
         const frontYaw = bestFrontFacingYaw();
         if (abs(wrap(frontYaw - yaw)) > 0.05) autoTurn = { to: frontYaw, w: 150 / reach };
         else enterRestClip(pendingRestState);
@@ -1469,7 +1495,7 @@
       smoothedSpeed += (hypot(fwdSpd, 0.45 * (vel.x * cy - vel.z * sy)) - smoothedSpeed) * (1 - exp(-dt / 0.045));
 
       if (dashSwatQueue) {
-        const rem = hypot(ptrWX - root.x, ptrWZ - root.z) - reach;
+        const rem = hypot(ptrWX - root.x, ptrWZ - root.z) - getFollowReach();
         const eta = dash ? rem / max(dash.v, 1) : 0;
         if (!dash || eta < 0.07) {
           const pending = dashSwatQueue;
@@ -1549,7 +1575,7 @@
       ) {
         if (wantLoading) {
           if (idleSec > 0.22) switchClip('loading', 0.3);
-        } else if (config.allowSleep && idleSec > TUNE.sitAfter) {
+        } else if (config.allowSleep && idleSec > getSleepTimings().sitAfter) {
           switchClip('sit', 0.34);
         }
       }
@@ -1563,7 +1589,7 @@
           if (config.allowSleep) {
             const u = clipState.t;
             switchClip('sit', 0.2, u % 1);
-            idleSec = max(idleSec, TUNE.sitAfter);
+            idleSec = max(idleSec, getSleepTimings().sitAfter);
           } else {
             switchClip('idle', 0.16);
             gait = 'idle';
@@ -1731,7 +1757,7 @@
         state: nextReported,
         hotspot: { x: pointer.x, y: pointer.y },
         grip: grabState && grabState.g > 0.02 ? { x: toScreenX(grabState.x), y: toScreenY(grabState.z), g: grabState.g, on: grabState.on } : null,
-        away: hypot(toScreenX(root.x + reach * sin(yaw)) - pointer.x, toScreenY(root.z + reach * cos(yaw)) - pointer.y),
+        away: hypot(toScreenX(root.x + getFollowReach() * sin(yaw)) - pointer.x, toScreenY(root.z + getFollowReach() * cos(yaw)) - pointer.y),
         sleepPurr: curName === 'sleep' && sleepPurrRem > 0,
       };
 
@@ -1974,6 +2000,28 @@
             shaker.reset();
             shakeInfo = { n: 0, kind: null };
             pendingShakeClip = null;
+          }
+        }
+        if (next.allowClickSwat !== undefined) {
+          config.allowClickSwat = !!next.allowClickSwat;
+          if (!config.allowClickSwat) {
+            swatQueue = [];
+            dashSwatQueue = null;
+          }
+        }
+        if (next.sleepDelay !== undefined && Number.isFinite(+next.sleepDelay)) {
+          config.sleepDelay = clamp(+next.sleepDelay, 2, 60);
+        }
+        if (next.cursorDistance !== undefined && Number.isFinite(+next.cursorDistance)) {
+          config.cursorDistance = clamp(+next.cursorDistance, 0, 100);
+        }
+        if (next.followSpeed !== undefined && Number.isFinite(+next.followSpeed)) {
+          config.followSpeed = clamp(+next.followSpeed, 0.5, 2.0);
+        }
+        if (next.reducedMotion !== undefined) {
+          if (reducedMotion !== !!next.reducedMotion) {
+            reducedMotion = !!next.reducedMotion;
+            startBlend(0.15);
           }
         }
       },

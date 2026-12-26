@@ -18,6 +18,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var volume: Int = 60
     private var yarnVisible: Bool = false
     private var catScale: Double = 1.0
+    private var catOpacity: Int = 100
+    private var showClickRipples: Bool = true
+    private var cursorDistance: Int = 0
+    private var followSpeed: Double = 1.0
+    private var sleepDelay: Int = 3
+    private var allowClickSwat: Bool = true
+    private var reducedMotion: Bool = false
     private var allowSleep: Bool = true
     private var allowSleepSounds: Bool = true
     private var allowScrollRoll: Bool = true
@@ -102,6 +109,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if defaults.object(forKey: "cat.yarn") != nil {
             yarnVisible = defaults.bool(forKey: "cat.yarn")
         }
+        if defaults.object(forKey: "cat.opacity") != nil {
+            catOpacity = max(30, min(100, defaults.integer(forKey: "cat.opacity")))
+        }
+        if defaults.object(forKey: "cat.showClickRipples") != nil {
+            showClickRipples = defaults.bool(forKey: "cat.showClickRipples")
+        }
+        if defaults.object(forKey: "cat.cursorDistance") != nil {
+            cursorDistance = max(0, min(100, defaults.integer(forKey: "cat.cursorDistance")))
+        }
+        if defaults.object(forKey: "cat.followSpeed") != nil {
+            let sp = defaults.double(forKey: "cat.followSpeed")
+            if sp >= 0.5 && sp <= 2.0 { followSpeed = sp }
+        }
+        if defaults.object(forKey: "cat.sleepDelay") != nil {
+            sleepDelay = max(2, min(60, defaults.integer(forKey: "cat.sleepDelay")))
+        }
+        if defaults.object(forKey: "cat.allowClickSwat") != nil {
+            allowClickSwat = defaults.bool(forKey: "cat.allowClickSwat")
+        }
+        if defaults.object(forKey: "cat.reducedMotion") != nil {
+            reducedMotion = defaults.bool(forKey: "cat.reducedMotion")
+        }
         if defaults.object(forKey: "cat.allowSleep") != nil {
             allowSleep = defaults.bool(forKey: "cat.allowSleep")
         }
@@ -129,6 +158,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(hideCursor, forKey: "cat.hideCursor")
         defaults.set(catScale, forKey: "cat.scale")
         defaults.set(yarnVisible, forKey: "cat.yarn")
+        defaults.set(catOpacity, forKey: "cat.opacity")
+        defaults.set(showClickRipples, forKey: "cat.showClickRipples")
+        defaults.set(cursorDistance, forKey: "cat.cursorDistance")
+        defaults.set(followSpeed, forKey: "cat.followSpeed")
+        defaults.set(sleepDelay, forKey: "cat.sleepDelay")
+        defaults.set(allowClickSwat, forKey: "cat.allowClickSwat")
+        defaults.set(reducedMotion, forKey: "cat.reducedMotion")
         defaults.set(allowSleep, forKey: "cat.allowSleep")
         defaults.set(allowSleepSounds, forKey: "cat.allowSleepSounds")
         defaults.set(allowScrollRoll, forKey: "cat.allowScrollRoll")
@@ -138,18 +174,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(startupPromptShown, forKey: "cat.startupPromptShown")
     }
 
+    private func pushConfigToOverlay() {
+        overlay.setConfig([
+            "allowSleep": allowSleep,
+            "allowSleepSounds": allowSleepSounds,
+            "allowScrollRoll": allowScrollRoll,
+            "allowShake": allowShake,
+            "catOpacity": catOpacity,
+            "showClickRipples": showClickRipples,
+            "cursorDistance": cursorDistance,
+            "followSpeed": followSpeed,
+            "sleepDelay": sleepDelay,
+            "allowClickSwat": allowClickSwat,
+            "reducedMotion": reducedMotion
+        ])
+    }
+
     private func applySettingsToOverlay() {
         overlay.setScale(catScale)
         overlay.setSound(soundEnabled && volume > 0)
         overlay.setVolume(volume)
         overlay.setHideCursor(hideCursor && isEnabled)
         overlay.setYarn(yarnVisible)
-        overlay.setConfig(
-            allowSleep: allowSleep,
-            allowSleepSounds: allowSleepSounds,
-            allowScrollRoll: allowScrollRoll,
-            allowShake: allowShake
-        )
+        pushConfigToOverlay()
         overlay.setEnabled(isEnabled)
     }
 
@@ -201,8 +248,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "platform": "macos",
             "isEnabled": isEnabled,
             "catScale": catScale,
+            "catOpacity": catOpacity,
             "hideCursor": hideCursor,
             "yarnVisible": yarnVisible,
+            "showClickRipples": showClickRipples,
+            "cursorDistance": cursorDistance,
+            "followSpeed": followSpeed,
+            "sleepDelay": sleepDelay,
+            "allowClickSwat": allowClickSwat,
+            "reducedMotion": reducedMotion,
             "soundEnabled": soundEnabled,
             "volume": volume,
             "allowSleep": allowSleep,
@@ -327,28 +381,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "allowSleep":
             if let v = value as? Bool {
                 allowSleep = v
-                overlay.setConfig(allowSleep: allowSleep, allowSleepSounds: allowSleepSounds, allowScrollRoll: allowScrollRoll, allowShake: allowShake)
+                pushConfigToOverlay()
                 savePreferences()
             }
 
         case "allowSleepSounds":
             if let v = value as? Bool {
                 allowSleepSounds = v
-                overlay.setConfig(allowSleep: allowSleep, allowSleepSounds: allowSleepSounds, allowScrollRoll: allowScrollRoll, allowShake: allowShake)
+                pushConfigToOverlay()
                 savePreferences()
             }
 
         case "allowScrollRoll":
             if let v = value as? Bool {
                 allowScrollRoll = v
-                overlay.setConfig(allowSleep: allowSleep, allowSleepSounds: allowSleepSounds, allowScrollRoll: allowScrollRoll, allowShake: allowShake)
+                pushConfigToOverlay()
                 savePreferences()
             }
 
         case "allowShake":
             if let v = value as? Bool {
                 allowShake = v
-                overlay.setConfig(allowSleep: allowSleep, allowSleepSounds: allowSleepSounds, allowScrollRoll: allowScrollRoll, allowShake: allowShake)
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "catOpacity":
+            if let num = value as? NSNumber {
+                catOpacity = max(30, min(100, num.intValue))
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "showClickRipples":
+            if let v = value as? Bool {
+                showClickRipples = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "cursorDistance":
+            if let num = value as? NSNumber {
+                cursorDistance = max(0, min(100, num.intValue))
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "followSpeed":
+            if let num = value as? NSNumber {
+                followSpeed = max(0.5, min(2.0, num.doubleValue))
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "sleepDelay":
+            if let num = value as? NSNumber {
+                sleepDelay = max(2, min(60, num.intValue))
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "allowClickSwat":
+            if let v = value as? Bool {
+                allowClickSwat = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "reducedMotion":
+            if let v = value as? Bool {
+                reducedMotion = v
+                pushConfigToOverlay()
                 savePreferences()
             }
 
@@ -379,6 +482,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         volume = 60
         yarnVisible = false
         catScale = 1.0
+        catOpacity = 100
+        showClickRipples = true
+        cursorDistance = 0
+        followSpeed = 1.0
+        sleepDelay = 3
+        allowClickSwat = true
+        reducedMotion = false
         allowSleep = true
         allowSleepSounds = true
         allowScrollRoll = true

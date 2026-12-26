@@ -41,7 +41,7 @@ final class UpdateService: NSObject, URLSessionDownloadDelegate {
 
     override init() {
         let shortVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        self.currentVersion = (shortVer?.isEmpty == false) ? shortVer! : "1.1.0"
+        self.currentVersion = (shortVer?.isEmpty == false) ? shortVer! : "1.2.0"
         self.latestReleaseURL = fallbackReleaseURL
         super.init()
     }

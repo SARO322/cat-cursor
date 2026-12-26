@@ -173,7 +173,9 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
         runJS("window.CatBridge && window.CatBridge.meow();")
     }
 
-    func setConfig(allowSleep: Bool, allowSleepSounds: Bool, allowScrollRoll: Bool, allowShake: Bool) {
-        runJS("window.CatBridge && window.CatBridge.setConfig({allowSleep:\(allowSleep ? "true" : "false"),allowSleepSounds:\(allowSleepSounds ? "true" : "false"),allowScrollRoll:\(allowScrollRoll ? "true" : "false"),allowShake:\(allowShake ? "true" : "false")});")
+    func setConfig(_ dict: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let json = String(data: data, encoding: .utf8) else { return }
+        runJS("window.CatBridge && window.CatBridge.setConfig(\(json));")
     }
 }
