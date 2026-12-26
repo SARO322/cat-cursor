@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cat Cursor Overlay</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="overlay-mode">
+  <canvas id="overlay-canvas"></canvas>
+  <script src="cat-rig.js"></script>
+  <script src="cat-clips.js"></script>
+  <script src="cat-audio.js"></script>
+  <script src="cat-engine.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('overlay-canvas');
+      const CatRig = window.CatRig;
+      const CatController = window.CatController;
+      const YarnBall = window.YarnBall;
+      const CatAudio = window.CatAudio;
+
+      const TAU = Math.PI * 2;
+      const SE = Math.sin(CatRig.ELEVATION);
+      const CE = Math.cos(CatRig.ELEVATION);
+
+      let width = window.innerWidth;
+      let height = window.innerHeight;
+      let ctx = setupCanvas();
+
+      let enabled = true;
+      let userScale = 1.0;
+      let hideCursor = false;
+      let yarnVisible = false;
+      let draggingYarn = false;
+      let yarnDragTime = 0;
+      let yarnHeldByCat = false;
+      let loadingRemaining = 0;
+      let hotspotAlpha = 0;
+      let hasPointer = false;
+      let prevFootprint = null;
+      let currentState = 'idle';
+      let lastSnapshot = null;
+      const ripples = [];
+
+      function setupCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = Math.max(1, window.innerWidth);
+        height = Math.max(1, window.innerHeight);
+        const c = canvas.getContext('2d');
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return c;
+      }
+
+      const effectiveScale = () => userScale * 1.16;
+
+      const controller = CatController.create({
+        x: width / 2,
+        y: height / 2,
+        scale: effectiveScale(),
+      });
+      controller.setBounds(width, height);
+
+      const yarn = YarnBall.create();
+      yarn.bounds(0, width, 32, height - 24, userScale * 1.15, true);
+
+      const audio = CatAudio.create({ volume: 60, muted: false });
+
+      controller.on('state', (e) => {
+        currentState = e.state;
+        audio.change(e.state, e.prev);
+      });
+      controller.on('meow', (e) => audio.meow(e.loud));
+      controller.on('hit', ({ side, x, y }) => {
+        audio.paw(side);
+        const sc = effectiveScale();
+        ripples.push({ x, y, t: 0, s: side === 'both' ? sc * 1.4 : sc });
+
+        if (!yarnVisible) return;
+        const b = yarn.b;
+        const yaw = lastSnapshot ? lastSnapshot.pose.root.yaw : -Math.PI / 4;
+        const dx = b.x - x;
+        const dz = b.z - y / SE;
+        const dist = Math.hypot(dx, dz);
+        if (dist > b.r + 26 * sc) return;
+
+        const bias = side === 'both' ? 0 : side === 'left' ? -0.22 : 0.22;
+        const ang = yaw + bias;
+        const pushOut = dist > 4 ? 0.45 / dist : 0;
+        const lx = Math.sin(ang) + dx * pushOut;
+        const lz = Math.cos(ang) + dz * pushOut;
+        const lNorm = Math.hypot(lx, lz) || 1;
+        const impulse = (760 + 160 * sc) * (side === 'both' ? 1.4 : 1);
+        b.vx *= 0.2;
+        b.vz *= 0.2;
+        yarn.push((lx / lNorm) * impulse, (lz / lNorm) * impulse, 210);
+      });
+
+      window.addEventListener('resize', () => {
+        ctx = setupCanvas();
+        controller.setBounds(width, height);
+        yarn.bounds(0, width, 32, height - 24, userScale * 1.15, false);
+      });
+
+      function collideCatWithYarn(snap, dt) {
+        const sc = snap.scale;
+        const b = yarn.b;
+        const yaw = snap.pose.root.yaw;
+        const catZ = snap.y / SE;
+        const cx = snap.x + Math.sin(yaw) * 6 * sc;
+        const cz = catZ + Math.cos(yaw) * 6 * sc;
+        const vx = prevFootprint ? (snap.x - prevFootprint.x) / dt : 0;
+        const vz = prevFootprint ? (catZ - prevFootprint.z) / dt : 0;
+        prevFootprint = { x: snap.x, z: catZ };
+
+        if (b.y > b.r * 1.5) return;
+        const dx = b.x - cx;
+        const dz = b.z - cz;
+        const dist = Math.hypot(dx, dz) || 1;
+        const minDist = 13 * sc + b.r;
+        if (dist >= minDist) return;
+
+        const nx = dx / dist, nz = dz / dist;
+        const relV = (vx - b.vx) * nx + (vz - b.vz) * nz;
+        b.x += nx * (minDist - dist);
+        b.z += nz * (minDist - dist);
+        if (relV > 0) yarn.push(nx * relV * 1.12, nz * relV * 1.12, relV > 500 ? 90 : 0);
+      }
+
+      let prevTime = 0;
+      function loop(rafTime) {
+        requestAnimationFrame(loop);
+        const dt = Math.min((rafTime - (prevTime || rafTime - 16)) / 1000, 0.05);
+        prevTime = rafTime;
+        if (dt <= 0) return;
+
+        ctx.clearRect(0, 0, width, height);
+        if (!enabled) {
+          audio.frame('');
+          return;
+        }
+
+        if (loadingRemaining > 0) {
+          loadingRemaining = Math.max(0, loadingRemaining - dt);
+          if (!loadingRemaining) controller.setLoading(false);
+        }
+
+        const snap = (lastSnapshot = controller.update(dt, performance.now()));
+        audio.frame(currentState);
+
+        if (yarnVisible) {
+          const b = yarn.b;
+          if (draggingYarn) {
+            yarnDragTime += dt;
+            const gripW = snap.grip ? snap.grip.g : 0;
+            const hx = snap.hotspot.x;
+            const hy = snap.hotspot.y + b.r * CE;
+            const followK = Math.max(1 - Math.exp(-dt / 0.035), Math.min(1, yarnDragTime / 0.3));
+            const yaw = snap.pose.root.yaw;
+            const gx = snap.grip ? snap.grip.x + Math.sin(yaw) * b.r * 0.85 : 0;
+            const gy = snap.grip ? snap.grip.y + Math.cos(yaw) * b.r * 0.85 * SE : 0;
+            const tx = hx + (gx - hx) * gripW;
+            const ty = hy + (gy - hy) * gripW;
+            yarn.carry(b.x + (tx - b.x) * followK, b.z + (ty / SE - b.z) * followK, dt);
+            prevFootprint = null;
+          } else {
+            collideCatWithYarn(snap, dt);
+          }
+          yarnHeldByCat =
+            (draggingYarn && !!snap.grip) ||
+            (yarnHeldByCat && !!snap.grip) ||
+            (yarnHeldByCat && Math.hypot(b.x - snap.x, b.z - snap.y / SE) < 30 * snap.scale + b.r);
+          yarn.step(dt, draggingYarn);
+        }
+
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const rip = ripples[i];
+          rip.t += dt;
+          if (rip.t >= 0.5) {
+            ripples.splice(i, 1);
+            continue;
+          }
+          const u = rip.t / 0.5;
+          const rad = rip.s * (8 + 34 * (1 - Math.pow(1 - u, 3)));
+          ctx.beginPath();
+          ctx.ellipse(rip.x, rip.y, rad, rad * SE, 0, 0, TAU);
+          ctx.fillStyle = `rgba(0,0,0,${0.07 * (1 - u)})`;
+          ctx.fill();
+          ctx.lineWidth = 2.5 * (1 - u) + 0.5;
+          ctx.strokeStyle = `rgba(246,246,243,${1 - u})`;
+          ctx.stroke();
+        }
+
+        // Hotspot dot when system cursor is hidden and far from cat
+        const showDot =
+          hideCursor &&
+          hasPointer &&
+          snap.away > (currentState === 'spinFall' || currentState === 'purr360' ? 16 : 70);
+        hotspotAlpha += ((showDot ? 1 : 0) - hotspotAlpha) * (1 - Math.exp(-dt / (showDot ? 0.1 : 0.06)));
+        if (hotspotAlpha >= 0.02) {
+          for (const [r, a] of [[7.5, 0.1], [6, 0.18], [4.5, 0.32]]) {
+            ctx.beginPath();
+            ctx.arc(snap.hotspot.x, snap.hotspot.y, r, 0, TAU);
+            ctx.fillStyle = `rgba(60,60,58,${a * hotspotAlpha})`;
+            ctx.fill();
+          }
+        }
+
+        const yarnInFront = yarnVisible && !yarnHeldByCat && yarn.b.z * SE > snap.y;
+        if (yarnVisible && !yarnInFront) yarn.draw(ctx);
+
+        CatRig.draw(ctx, snap.pose, {
+          x: snap.x,
+          y: snap.y,
+          scale: snap.scale,
+          view: [0, 0, width, height],
+        });
+
+        if (yarnInFront) yarn.draw(ctx);
+      }
+
+      requestAnimationFrame(loop);
+
+      // Bridge called from native macOS Swift (InputMonitor & AppDelegate)
+      window.CatBridge = {
+        move(x, y) {
+          hasPointer = true;
+          controller.pointerMove(x, y, performance.now());
+        },
+        down(x, y, button) {
+          hasPointer = true;
+          audio.unlock();
+          const now = performance.now();
+          if (button === 0 && yarnVisible && yarn.hitTest(x, y, 'mouse')) {
+            draggingYarn = true;
+            yarnDragTime = 0;
+            controller.pointerMove(x, y, now);
+            controller.grab({ height: (yarn.b.r * 1.45) / effectiveScale(), dy: yarn.b.r * CE });
+            return;
+          }
+          const side = button === 2 ? 'right' : button === 1 ? 'both' : 'left';
+          controller.press(side, x, y, now);
+        },
+        up() {
+          if (draggingYarn) {
+            draggingYarn = false;
+            controller.drop();
+            const spd = Math.hypot(yarn.b.vx, yarn.b.vz);
+            const k = spd < 60 ? 0 : Math.min(1, 1100 / spd);
+            yarn.b.vx *= k;
+            yarn.b.vz *= k;
+          }
+        },
+        click(x, y, button) {
+          this.down(x, y, button);
+          setTimeout(() => this.up(), 90);
+        },
+        scroll(dxOrDy, maybeDy) {
+          const dx = maybeDy === undefined ? 0 : dxOrDy;
+          const dy = maybeDy === undefined ? dxOrDy : maybeDy;
+          controller.scroll(dx, dy, performance.now());
+        },
+        setScale(scale) {
+          userScale = Math.max(0.5, Math.min(2.0, Number(scale) || 1.0));
+          controller.setScale(effectiveScale());
+          yarn.bounds(0, width, 32, height - 24, userScale * 1.15, false);
+        },
+        setEnabled(val) {
+          enabled = !!val;
+          if (!enabled) audio.stopAll();
+        },
+        setSound(val) {
+          audio.setEnabled(!!val);
+          audio.setMuted(!val);
+          if (val) audio.unlock();
+        },
+        setVolume(val) {
+          audio.setVolume(val);
+        },
+        setHideCursor(val) {
+          hideCursor = !!val;
+        },
+        setYarn(visible) {
+          yarnVisible = !!visible;
+          if (yarnVisible) {
+            yarn.bounds(0, width, 32, height - 24, userScale * 1.15, true);
+          } else if (draggingYarn) {
+            draggingYarn = false;
+            controller.drop();
+          }
+        },
+        toggleLoading() {
+          loadingRemaining = loadingRemaining > 0 ? 0 : 4.0;
+          controller.setLoading(loadingRemaining > 0);
+        },
+        meow() {
+          audio.unlock();
+          controller.meow(1);
+        },
+        setState(state) {
+          controller.trigger(state);
+        },
+      };
+    })();
+  </script>
+</body>
+</html>

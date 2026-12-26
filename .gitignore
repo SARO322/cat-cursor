@@ -1,0 +1,5 @@
+.DS_Store
+dist/
+macos/.build/
+macos/.swiftpm/
+backup-minimal-v1/

@@ -1,0 +1,539 @@
+/**
+ * CatCursor Multi-Layered Web Audio Engine (Black Cat Edition)
+ *
+ * Offline, zero-fetch formant & Foley synthesis safe for file:// and macOS WKWebView:
+ * - Formant vocal tract synthesis for 4 loud meow contours + 2 soft mew chirps (1.06x pitch)
+ * - Soft cushioned paw swats (pat / double pats)
+ * - Warm continuous purr loop (~26 Hz breath-modulated rumble)
+ * - Tumble roll brush loop, dizzy spin-fall slide + soft thud, quiet sleep snooze loop
+ * - Yarn wool rub & soft drop sounds
+ * - Volume (0..100) and mute persistence in localStorage
+ */
+(function (global) {
+  'use strict';
+
+  const SOUND_KEY = 'cat-cursor-sound';
+  const VOL_KEY = 'cat-cursor-volume';
+  const BLACK_CAT_PITCH = 1.06;
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function createNoiseBuffer(ctx, seconds = 2.0) {
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.96300 * b1 + white * 0.2965164;
+      b2 = 0.57000 * b2 + white * 1.0526913;
+      data[i] = clamp((b0 + b1 + b2 + white * 0.1848) * 0.16, -1, 1);
+    }
+    return buf;
+  }
+
+  const MEOW_VARIANTS = [
+    // Classic bright "mrr-ee-ow"
+    { dur: 0.46, f0: [520, 790, 710, 470], f1: [850, 1650, 1250, 780], f2: [1950, 2650, 2100, 1600], vib: 6.2 },
+    // Short inquisitive "mew?"
+    { dur: 0.36, f0: [560, 740, 830, 690], f1: [920, 1580, 1740, 1320], f2: [2050, 2750, 2850, 2200], vib: 5.5 },
+    // Expressive long "mee-yaow!"
+    { dur: 0.54, f0: [490, 820, 760, 430], f1: [800, 1780, 1420, 740], f2: [1850, 2800, 2250, 1520], vib: 6.8 },
+    // Playful chirp-meow
+    { dur: 0.40, f0: [610, 860, 680, 510], f1: [980, 1720, 1280, 860], f2: [2150, 2700, 2050, 1680], vib: 7.4 },
+  ];
+
+  const SOFT_MEWS = [
+    { dur: 0.24, f0: [640, 780, 690, 580], f1: [1100, 1550, 1350, 1020], f2: [2200, 2600, 2350, 1950], vib: 5.0 },
+    { dur: 0.21, f0: [680, 830, 760, 630], f1: [1150, 1620, 1440, 1100], f2: [2280, 2680, 2420, 2050], vib: 5.8 },
+  ];
+
+  function createCatAudio(options = {}) {
+    let volume = 50;
+    let muted = false;
+    let enabled = true;
+
+    try {
+      const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+      if (storage) {
+        enabled = storage.getItem(SOUND_KEY) !== 'off';
+        const savedVol = storage.getItem(VOL_KEY);
+        if (savedVol != null && !Number.isNaN(+savedVol)) {
+          volume = clamp(+savedVol, 0, 100);
+        }
+      }
+    } catch (_) {}
+
+    if (options.volume != null) volume = clamp(+options.volume, 0, 100);
+    if (options.muted != null) muted = !!options.muted;
+
+    let ctx = null;
+    let masterGain = null;
+    let noiseBuf = null;
+    let variantIdx = 0;
+    let sleepStartedAt = -1e9;
+    const lastPlayed = {};
+    const activeLoops = {};
+
+    function effectiveGain() {
+      if (!enabled || muted || volume <= 0) return 0;
+      return Math.pow(volume / 100, 1.45) * 0.85;
+    }
+
+    function syncMasterGain() {
+      if (!ctx || !masterGain) return;
+      const g = effectiveGain();
+      const now = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setTargetAtTime(g, now, 0.025);
+    }
+
+    function ensureContext() {
+      if (!enabled || muted) return false;
+      if (global.document && global.document.hidden) return false;
+      if (!ctx) {
+        const AudioCtx = global.AudioContext || global.webkitAudioContext;
+        if (!AudioCtx) return false;
+        try {
+          ctx = new AudioCtx();
+          masterGain = ctx.createGain();
+          masterGain.gain.value = effectiveGain();
+          masterGain.connect(ctx.destination);
+          noiseBuf = createNoiseBuffer(ctx, 2.2);
+        } catch (_) {
+          ctx = null;
+          return false;
+        }
+      }
+      if (ctx.state === 'suspended') {
+        const p = ctx.resume();
+        if (p && p.catch) p.catch(() => {});
+      }
+      syncMasterGain();
+      return ctx.state === 'running';
+    }
+
+    function throttle(group, minGap) {
+      if (!ctx) return false;
+      const now = ctx.currentTime;
+      if (now - (lastPlayed[group] == null ? -9 : lastPlayed[group]) < minGap) return false;
+      lastPlayed[group] = now;
+      return true;
+    }
+
+    // --- 1. Vocal Formant Meow ---
+    function playMeow(loud = 1) {
+      if (!ensureContext()) return;
+      const isLoud = loud > 0.5;
+      if (!throttle('meow', isLoud ? 0.42 : 0.24)) return;
+
+      const preset = isLoud
+        ? MEOW_VARIANTS[(variantIdx = (variantIdx + 1 + Math.floor(Math.random() * 2)) % MEOW_VARIANTS.length)]
+        : SOFT_MEWS[Math.floor(Math.random() * SOFT_MEWS.length)];
+
+      const now = ctx.currentTime;
+      const pitch = BLACK_CAT_PITCH * (0.97 + Math.random() * 0.06);
+      const dur = preset.dur;
+      const amp = (isLoud ? 0.34 : 0.19) * (0.65 + 0.35 * clamp(loud, 0, 1));
+
+      // Glottal source: blended sawtooth + triangle + vibrato
+      const saw = ctx.createOscillator();
+      const tri = ctx.createOscillator();
+      const sawGain = ctx.createGain();
+      const triGain = ctx.createGain();
+      saw.type = 'sawtooth';
+      tri.type = 'triangle';
+      sawGain.gain.value = 0.42;
+      triGain.gain.value = 0.68;
+
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.frequency.value = preset.vib;
+      lfoGain.gain.setValueAtTime(0.5, now);
+      lfoGain.gain.linearRampToValueAtTime(11, now + dur * 0.65);
+      lfo.connect(lfoGain);
+      lfoGain.connect(saw.frequency);
+      lfoGain.connect(tri.frequency);
+
+      const t1 = now + dur * 0.18;
+      const t2 = now + dur * 0.56;
+      const t3 = now + dur;
+      for (const osc of [saw, tri]) {
+        osc.frequency.setValueAtTime(preset.f0[0] * pitch, now);
+        osc.frequency.exponentialRampToValueAtTime(preset.f0[1] * pitch, t1);
+        osc.frequency.exponentialRampToValueAtTime(preset.f0[2] * pitch, t2);
+        osc.frequency.exponentialRampToValueAtTime(preset.f0[3] * pitch, t3);
+      }
+
+      // Soft breath noise into vocal tract
+      const breath = ctx.createBufferSource();
+      breath.buffer = noiseBuf;
+      const breathGain = ctx.createGain();
+      breathGain.gain.setValueAtTime(0.05, now);
+      breathGain.gain.exponentialRampToValueAtTime(0.008, t3);
+
+      const sourceMix = ctx.createGain();
+      saw.connect(sawGain); sawGain.connect(sourceMix);
+      tri.connect(triGain); triGain.connect(sourceMix);
+      breath.connect(breathGain); breathGain.connect(sourceMix);
+
+      // Two main cat vocal-tract formant resonators + lowpass warmth
+      const f1 = ctx.createBiquadFilter();
+      f1.type = 'bandpass';
+      f1.Q.value = 4.2;
+      f1.frequency.setValueAtTime(preset.f1[0] * pitch, now);
+      f1.frequency.exponentialRampToValueAtTime(preset.f1[1] * pitch, t1);
+      f1.frequency.exponentialRampToValueAtTime(preset.f1[2] * pitch, t2);
+      f1.frequency.exponentialRampToValueAtTime(preset.f1[3] * pitch, t3);
+
+      const f2 = ctx.createBiquadFilter();
+      f2.type = 'bandpass';
+      f2.Q.value = 5.0;
+      f2.frequency.setValueAtTime(preset.f2[0] * pitch, now);
+      f2.frequency.exponentialRampToValueAtTime(preset.f2[1] * pitch, t1);
+      f2.frequency.exponentialRampToValueAtTime(preset.f2[2] * pitch, t2);
+      f2.frequency.exponentialRampToValueAtTime(preset.f2[3] * pitch, t3);
+
+      const f2Gain = ctx.createGain();
+      f2Gain.gain.value = 0.52;
+
+      const warmth = ctx.createBiquadFilter();
+      warmth.type = 'lowpass';
+      warmth.frequency.value = 3400;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.exponentialRampToValueAtTime(amp, now + 0.042);
+      env.gain.setValueAtTime(amp * 0.92, t2);
+      env.gain.exponentialRampToValueAtTime(0.0001, t3 + 0.03);
+
+      sourceMix.connect(f1);
+      sourceMix.connect(f2);
+      f1.connect(warmth);
+      f2.connect(f2Gain);
+      f2Gain.connect(warmth);
+      warmth.connect(env);
+      env.connect(masterGain);
+
+      saw.start(now); tri.start(now); lfo.start(now); breath.start(now);
+      const stopAt = t3 + 0.05;
+      saw.stop(stopAt); tri.stop(stopAt); lfo.stop(stopAt); breath.stop(stopAt);
+    }
+
+    // --- 2. Cushioned Paw Swat (pat / pats) ---
+    function playPaw(side = 'left') {
+      if (!ensureContext()) return;
+      if (!throttle('paw', 0.045)) return;
+
+      const isBoth = side === 'both';
+      const triggerHit = (delay, gainScale, pitchScale) => {
+        const t0 = ctx.currentTime + delay;
+        const thump = ctx.createOscillator();
+        thump.type = 'sine';
+        thump.frequency.setValueAtTime(195 * pitchScale, t0);
+        thump.frequency.exponentialRampToValueAtTime(58 * pitchScale, t0 + 0.075);
+
+        const thumpEnv = ctx.createGain();
+        thumpEnv.gain.setValueAtTime(0.0001, t0);
+        thumpEnv.gain.exponentialRampToValueAtTime(0.28 * gainScale, t0 + 0.006);
+        thumpEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.085);
+
+        const pad = ctx.createBufferSource();
+        pad.buffer = noiseBuf;
+        const padFilter = ctx.createBiquadFilter();
+        padFilter.type = 'bandpass';
+        padFilter.frequency.value = 920 * pitchScale;
+        padFilter.Q.value = 1.4;
+
+        const padEnv = ctx.createGain();
+        padEnv.gain.setValueAtTime(0.0001, t0);
+        padEnv.gain.exponentialRampToValueAtTime(0.16 * gainScale, t0 + 0.004);
+        padEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
+
+        thump.connect(thumpEnv);
+        thumpEnv.connect(masterGain);
+        pad.connect(padFilter);
+        padFilter.connect(padEnv);
+        padEnv.connect(masterGain);
+
+        thump.start(t0);
+        pad.start(t0, Math.random() * 0.8);
+        thump.stop(t0 + 0.1);
+        pad.stop(t0 + 0.07);
+      };
+
+      const vary = 0.92 + Math.random() * 0.16;
+      if (isBoth) {
+        triggerHit(0, 1.15, vary * 0.95);
+        triggerHit(0.022, 0.95, vary * 1.08);
+      } else {
+        triggerHit(0, 0.9, vary);
+      }
+    }
+
+    // --- 3. One-shot Foley: Yarn Rub, Yarn Drop, Spin-Fall ---
+    function playRub() {
+      if (!ensureContext() || !throttle('rub', 0.12)) return;
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(620, now);
+      bp.frequency.linearRampToValueAtTime(1180, now + 0.16);
+      bp.Q.value = 1.8;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.14, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      src.connect(bp); bp.connect(g); g.connect(masterGain);
+      src.start(now, Math.random() * 0.5);
+      src.stop(now + 0.24);
+    }
+
+    function playDrop() {
+      if (!ensureContext() || !throttle('drop', 0.08)) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.09);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.18, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now); osc.stop(now + 0.11);
+    }
+
+    function playFall() {
+      if (!ensureContext() || !throttle('fall', 0.4)) return;
+      const now = ctx.currentTime;
+      // Dizzy warble whistle during spin, followed by soft flop at ~2.05s (0.57 * 3.6s)
+      const osc = ctx.createOscillator();
+      const lfo = ctx.createOscillator();
+      const lfoG = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(620, now + 0.12);
+      osc.frequency.exponentialRampToValueAtTime(310, now + 1.45);
+      lfo.frequency.value = 13;
+      lfoG.gain.value = 42;
+      lfo.connect(lfoG);
+      lfoG.connect(osc.frequency);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.09, now + 0.2);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.5);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now + 0.08); lfo.start(now + 0.08);
+      osc.stop(now + 1.55); lfo.stop(now + 1.55);
+
+      // Soft body flop at topple moment
+      const tFlop = now + 2.02;
+      const thud = ctx.createOscillator();
+      thud.type = 'triangle';
+      thud.frequency.setValueAtTime(125, tFlop);
+      thud.frequency.exponentialRampToValueAtTime(42, tFlop + 0.16);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.0001, tFlop - 0.01);
+      tg.gain.linearRampToValueAtTime(0.24, tFlop + 0.012);
+      tg.gain.exponentialRampToValueAtTime(0.0001, tFlop + 0.18);
+      thud.connect(tg); tg.connect(masterGain);
+      thud.start(tFlop - 0.01);
+      thud.stop(tFlop + 0.2);
+    }
+
+    // --- 4. Continuous Loops: Purr, Roll, Sleep ---
+    function setLoop(name, shouldPlay) {
+      const existing = activeLoops[name];
+      if (shouldPlay && !existing) {
+        if (!ensureContext()) return;
+        const now = ctx.currentTime;
+        const outGain = ctx.createGain();
+        outGain.gain.setValueAtTime(0.0001, now);
+        outGain.connect(masterGain);
+        const nodes = [];
+
+        if (name === 'purr') {
+          // Warm ~26.5 Hz cat purr pulse + breath envelope
+          const carrier = ctx.createOscillator();
+          carrier.type = 'sawtooth';
+          carrier.frequency.value = 26.5 * BLACK_CAT_PITCH;
+
+          const sub = ctx.createOscillator();
+          sub.type = 'triangle';
+          sub.frequency.value = 53 * BLACK_CAT_PITCH;
+          const subG = ctx.createGain();
+          subG.gain.value = 0.35;
+
+          const breathLfo = ctx.createOscillator();
+          breathLfo.type = 'sine';
+          breathLfo.frequency.value = 0.65;
+          const breathDepth = ctx.createGain();
+          breathDepth.gain.value = 0.09;
+
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 260;
+          lp.Q.value = 1.6;
+
+          const modGain = ctx.createGain();
+          modGain.gain.value = 0.16;
+          breathLfo.connect(breathDepth);
+          breathDepth.connect(modGain.gain);
+
+          carrier.connect(lp);
+          sub.connect(subG); subG.connect(lp);
+          lp.connect(modGain);
+          modGain.connect(outGain);
+
+          outGain.gain.linearRampToValueAtTime(0.95, now + 0.32);
+          carrier.start(now); sub.start(now); breathLfo.start(now);
+          nodes.push(carrier, sub, breathLfo);
+        } else if (name === 'roll') {
+          // Soft rhythmic tumbling fur brush
+          const src = ctx.createBufferSource();
+          src.buffer = noiseBuf;
+          src.loop = true;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 540;
+          bp.Q.value = 1.5;
+
+          const spinLfo = ctx.createOscillator();
+          spinLfo.frequency.value = 4.2;
+          const spinDepth = ctx.createGain();
+          spinDepth.gain.value = 0.07;
+
+          const modGain = ctx.createGain();
+          modGain.gain.value = 0.11;
+          spinLfo.connect(spinDepth);
+          spinDepth.connect(modGain.gain);
+
+          src.connect(bp);
+          bp.connect(modGain);
+          modGain.connect(outGain);
+
+          outGain.gain.linearRampToValueAtTime(0.85, now + 0.08);
+          src.start(now); spinLfo.start(now);
+          nodes.push(src, spinLfo);
+        } else if (name === 'sleep') {
+          // Quiet cozy snooze breath
+          const src = ctx.createBufferSource();
+          src.buffer = noiseBuf;
+          src.loop = true;
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 380;
+
+          const snoozeLfo = ctx.createOscillator();
+          snoozeLfo.type = 'sine';
+          snoozeLfo.frequency.value = 0.28;
+          const snoozeDepth = ctx.createGain();
+          snoozeDepth.gain.value = 0.032;
+
+          const modGain = ctx.createGain();
+          modGain.gain.value = 0.034;
+          snoozeLfo.connect(snoozeDepth);
+          snoozeDepth.connect(modGain.gain);
+
+          src.connect(lp);
+          lp.connect(modGain);
+          modGain.connect(outGain);
+
+          outGain.gain.linearRampToValueAtTime(0.75, now + 1.1);
+          src.start(now); snoozeLfo.start(now);
+          nodes.push(src, snoozeLfo);
+        }
+
+        activeLoops[name] = { gain: outGain, nodes };
+      } else if (!shouldPlay && existing && ctx) {
+        const now = ctx.currentTime;
+        const fadeOut = name === 'roll' ? 0.12 : name === 'purr' ? 0.45 : 0.9;
+        existing.gain.gain.cancelScheduledValues(now);
+        existing.gain.gain.setTargetAtTime(0, now, fadeOut / 3);
+        const stopAt = now + fadeOut * 2;
+        existing.nodes.forEach((n) => {
+          try {
+            n.stop(stopAt);
+          } catch (_) {}
+        });
+        delete activeLoops[name];
+      }
+    }
+
+    function stopAllLoops() {
+      for (const k in activeLoops) setLoop(k, false);
+    }
+
+    function onStateChange(nextState, prevState) {
+      if (nextState === 'stretch') playRub();
+      else if (prevState === 'stretch' && nextState !== 'spinFall') playDrop();
+
+      if (nextState === 'spinFall') playFall();
+      if (nextState === 'sleep') {
+        sleepStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      }
+    }
+
+    function onFrame(currentState) {
+      if (!ctx || !enabled || muted) return;
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      setLoop('purr', currentState === 'purr360');
+      setLoop('roll', currentState === 'roll');
+      setLoop('sleep', currentState === 'sleep' && nowMs - sleepStartedAt < 14000);
+    }
+
+    function persist() {
+      try {
+        const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+        if (storage) {
+          storage.setItem(SOUND_KEY, enabled && !muted ? 'on' : 'off');
+          storage.setItem(VOL_KEY, String(Math.round(volume)));
+        }
+      } catch (_) {}
+    }
+
+    return {
+      unlock: ensureContext,
+      meow: playMeow,
+      paw: playPaw,
+      rub: playRub,
+      drop: playDrop,
+      fall: playFall,
+      change: onStateChange,
+      frame: onFrame,
+      stopAll: stopAllLoops,
+      setVolume(val) {
+        volume = clamp(Math.round(+val || 0), 0, 100);
+        syncMasterGain();
+        persist();
+      },
+      getVolume() {
+        return volume;
+      },
+      setMuted(m) {
+        muted = !!m;
+        if (muted) stopAllLoops();
+        syncMasterGain();
+        persist();
+      },
+      isMuted() {
+        return muted || !enabled;
+      },
+      setEnabled(en) {
+        enabled = !!en;
+        if (!enabled) stopAllLoops();
+        syncMasterGain();
+        persist();
+      },
+    };
+  }
+
+  global.CatAudio = {
+    create: createCatAudio,
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -1,0 +1,2191 @@
+/**
+ * CatCursor Physics Controller & 3D-Rotated Sticker Yarn Ball
+ *
+ * Exposes on globalThis / window:
+ * - CatController: Sub-stepped (<=6ms) locomotion, Idle/Walk/Run hysteresis,
+ *                  4-substep spring-damper secondary inertia, individual 4-paw
+ *                  foot-planting, quintic Hermite pose blending, sit->lieDown->sleep->wake
+ *                  rest lifecycle, up to 3 chained paw swats, soft/hard stroke shake detector.
+ * - YarnBall:      Golden yarn ball with 3D rotation matrix, gravity & wall/floor bounce,
+ *                  15-node trailing thread, cat collision, and paw-swat launch.
+ */
+(function (global) {
+  'use strict';
+
+  const CatPose = global.CatPose;
+  const getClips = () => global.CatClips;
+  const getElevation = () => (global.CatRig && global.CatRig.ELEVATION) || (22 * Math.PI) / 180;
+
+  const { sin, cos, abs, min, max, exp, PI, hypot, atan2, sign, floor } = Math;
+  const TAU = PI * 2;
+  const SE = sin(getElevation());
+  const CE = cos(getElevation());
+  const TILT_POW = Math.pow(SE, 0.62);
+
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const ss = (a, b, v) => {
+    const u = clamp((v - a) / (b - a), 0, 1);
+    return u * u * (3 - 2 * u);
+  };
+  const mix = (a, b, t) => a + (b - a) * t;
+  const frac = (v) => v - floor(v);
+  const wrap = CatPose.wrap;
+  const softCap = (v, cap) => cap * Math.tanh(v / cap);
+
+  const DEFAULT_HEADING = -PI / 4;
+  const PAW_CLIPS = { left: 'pawLeft', right: 'pawRight', both: 'pawBoth' };
+  const PAW_LEGS = { left: ['legFL'], right: ['legFR'], both: ['legFL', 'legFR'] };
+  const ALL_LEGS = ['legFL', 'legFR', 'legBL', 'legBR'];
+
+  const TUNE = {
+    tow: 0.026,
+    towMax: 34,
+    back: 200,
+    backLag: 0.06,
+    lead: [0.045, 0.115],
+    look: 0.12,
+    turn: 21,
+    turnMax: 17,
+    dash: 0.3,
+    jumpPx: 150,
+    walkOn: 20,
+    walkOff: 9,
+    runOn: 185,
+    runOff: 130,
+    walkRate: 3.5,
+    runRate: 4.6,
+    stretch: [1.32, 1.8],
+    ease: { walk: 2.4, run: 2.9 },
+    stepAt: 9,
+    stepMax: 17,
+    settleAt: 2.2,
+    sitAfter: 1.0,
+    sleepAfter: 2.2,
+    faceAfter: 0.5,
+    wakePx: 5,
+    runWakePx: 26,
+    fastWake: 0.26,
+    hard: { strokes: 4, within: 1.0, len: 55, speed: 1100, each: 420, even: 0.25 },
+    soft: { strokes: 3, min: 0.45, within: 2.6, lenMin: 7, lenMax: 200, durMin: 0.06, dur: 0.36, speedMin: 40, speed: 1100, even: 0.3, grow: 1.5 },
+    straight: 1.27,
+    cooldown: 1.2,
+    quiet: 0.35,
+    roll: { rate: [1.15, 3], px: [250, 4500], quiet: 0.16, finish: 3.3, up: 0.9, demo: 1.6 },
+    touchLift: 44,
+    tapMs: 260,
+    longPressMs: 480,
+    slop: 10,
+  };
+
+  // =========================================================================
+  // 1. Stroke-Based Soft & Hard Shake Detector
+  // =========================================================================
+  class ShakeDetector {
+    constructor() {
+      this.reset();
+    }
+
+    reset() {
+      this.strokes = [];
+      this.lastPt = null;
+      this.cur = null;
+    }
+
+    add(x, y, tMs) {
+      const prev = this.lastPt;
+      if (!prev) {
+        this.lastPt = { x, y, t: tMs };
+        this.cur = { px: x, py: y, pt: tMs, ex: x, ey: y, et: tMs, path: 0, pathE: 0 };
+        return false;
+      }
+
+      const stepLen = hypot(x - prev.x, y - prev.y);
+      const cur = this.cur;
+      if (stepLen < 2.5) {
+        if (hypot(cur.ex - cur.px, cur.ey - cur.py) < 4) cur.pt = tMs;
+        return false;
+      }
+
+      this.lastPt = { x, y, t: tMs };
+      cur.path += stepLen;
+      const dx = cur.ex - cur.px;
+      const dy = cur.ey - cur.py;
+      const chord = hypot(dx, dy);
+
+      if (chord < 4) {
+        cur.ex = x; cur.ey = y; cur.et = tMs; cur.pathE = cur.path;
+        return false;
+      }
+
+      const proj = ((x - cur.ex) * dx + (y - cur.ey) * dy) / chord;
+      if (proj >= 0) {
+        cur.ex = x; cur.ey = y; cur.et = tMs; cur.pathE = cur.path;
+        return false;
+      }
+      if (-proj < max(5, 0.1 * chord)) return false;
+
+      this.strokes.push({
+        len: chord,
+        dur: max(0.004, (cur.et - cur.pt) / 1000),
+        path: cur.pathE,
+        ux: dx / chord,
+        uy: dy / chord,
+        t0: cur.pt,
+        t: cur.et,
+        mx: (cur.ex + cur.px) / 2,
+        my: (cur.ey + cur.py) / 2,
+      });
+      if (this.strokes.length > 24) this.strokes.shift();
+
+      const revLen = hypot(x - cur.ex, y - cur.ey);
+      this.cur = { px: cur.ex, py: cur.ey, pt: cur.et, ex: x, ey: y, et: tMs, path: revLen, pathE: revLen };
+      return true;
+    }
+
+    chain(minLen, maxDur) {
+      const list = [];
+      for (let i = this.strokes.length - 1; i >= 0; i--) {
+        const s = this.strokes[i];
+        const prev = list[list.length - 1];
+        if (
+          s.len < minLen ||
+          s.dur > maxDur ||
+          s.path / s.len > TUNE.straight + (s.len < 32 ? 4.5 : 1.5) / s.len ||
+          (prev && (s.ux * prev.ux + s.uy * prev.uy > -0.78 || prev.t0 - s.t > 60))
+        ) {
+          break;
+        }
+        list.push(s);
+      }
+      return list;
+    }
+
+    read(nowMs) {
+      const hard = TUNE.hard;
+      const soft = TUNE.soft;
+      const recent = this.chain(soft.lenMin, 0.6);
+      const cur = this.cur;
+      const active = recent.length && nowMs - recent[0].t < 420 ? recent : [];
+      const res = { kind: null, n: active.length, x: 0, y: 0, len: 0 };
+      if (!active.length) return res;
+
+      const pair = active.slice(0, 2);
+      for (const s of pair) {
+        res.x += s.mx / pair.length;
+        res.y += s.my / pair.length;
+        res.len = max(res.len, s.len);
+      }
+
+      const sumBy = (arr, fn) => arr.reduce((acc, item) => acc + fn(item), 0);
+      const evenness = (arr) => min(...arr.map((s) => s.len)) / max(...arr.map((s) => s.len));
+
+      if (active.length >= hard.strokes) {
+        const sub = active.slice(0, hard.strokes);
+        const totLen = sumBy(sub, (s) => s.len);
+        const totDur = sumBy(sub, (s) => s.dur);
+        if (
+          totDur <= hard.within &&
+          totLen / sub.length >= hard.len &&
+          totLen / totDur >= hard.speed &&
+          sub.every((s) => s.len / s.dur >= hard.each) &&
+          evenness(sub) >= hard.even
+        ) {
+          res.kind = 'hard';
+          return res;
+        }
+      }
+
+      const softList = active.filter((s) => nowMs - s.t0 < soft.within * 1000 && s.len <= soft.lenMax && s.dur >= soft.durMin);
+      if (
+        softList.length >= soft.strokes &&
+        softList.length === active.slice(0, softList.length).length &&
+        softList[softList.length - 1] === active[softList.length - 1]
+      ) {
+        const totLen = sumBy(softList, (s) => s.len);
+        const totDur = sumBy(softList, (s) => s.dur);
+        const n = softList.length;
+        const avgSpd = (arr) => sumBy(arr, (s) => s.len) / sumBy(arr, (s) => s.dur);
+        const head = softList.slice(0, soft.strokes);
+        const drift = hypot(head[0].mx - head[head.length - 1].mx, head[0].my - head[head.length - 1].my);
+        const curDur = max(0.03, (cur.et - cur.pt) / 1000);
+        const curLen = hypot(cur.ex - cur.px, cur.ey - cur.py);
+        const accelerating =
+          avgSpd(softList.slice(0, 2)) > soft.grow * avgSpd(softList.slice(2)) ||
+          (curLen > 0.6 * softList[0].len && curLen / curDur > ((soft.grow * 1.25 * totLen) / totDur));
+
+        if (
+          (nowMs - softList[n - 1].t0) / 1000 >= soft.min &&
+          totDur / n <= soft.dur &&
+          totLen / totDur >= soft.speedMin &&
+          totLen / totDur < soft.speed &&
+          avgSpd(softList.slice(0, 2)) < soft.speed &&
+          evenness(head) >= soft.even &&
+          drift < (1.1 * totLen) / n &&
+          !accelerating
+        ) {
+          res.kind = 'soft';
+        }
+      }
+      return res;
+    }
+  }
+
+  // =========================================================================
+  // 2. Quintic Hermite Pose Blender & Precomputed Clip Facts
+  // =========================================================================
+  const BLEND_ANGLES = { 'root.yaw': 1, 'root.roll': 1, 'root.pitch': 1, 'head.yaw': 1, 'tail.phase': 1 };
+  const SKIP_BLEND = { 'eyes.phase': 1, 'fx.phase': 1, 'spinner.phase': 1, 'spinner.alpha': 1 };
+  const POSE_CHANNELS = [];
+  {
+    const r = CatPose.rest();
+    for (const g in r) {
+      for (const k in r[g]) {
+        if (!SKIP_BLEND[g + '.' + k]) POSE_CHANNELS.push([g, k, !!BLEND_ANGLES[g + '.' + k]]);
+      }
+    }
+  }
+  const N_CHANNELS = POSE_CHANNELS.length;
+  const ROOT_YAW_CH = POSE_CHANNELS.findIndex((c) => c[0] === 'root' && c[1] === 'yaw');
+
+  function packPose(pose, out) {
+    for (let i = 0; i < N_CHANNELS; i++) out[i] = pose[POSE_CHANNELS[i][0]][POSE_CHANNELS[i][1]];
+    return out;
+  }
+
+  function quinticDecay(dur, elapsed) {
+    const u = min(1, elapsed / dur);
+    const u3 = u * u * u;
+    const u4 = u3 * u;
+    const u5 = u4 * u;
+    return [1 - 10 * u3 + 15 * u4 - 6 * u5, (u - 6 * u3 + 8 * u4 - 3 * u5) * dur];
+  }
+
+  function clamp01Keys(obj, keys) {
+    for (const k of keys) obj[k] = clamp(obj[k], 0, 1);
+  }
+
+  function buildClipFacts() {
+    const clips = getClips().clips;
+    const facts = { C: clips };
+    const findClosestFrame = (clipName, u0, u1, targetPose) => {
+      let bestU = u0, bestErr = 1e9;
+      for (let i = 0; i <= 80; i++) {
+        const u = mix(u0, u1, i / 80);
+        const p = clips[clipName].pose(u);
+        let err = 0;
+        for (const g of ['pelvis', 'chest', 'head']) {
+          for (const k of ['x', 'y', 'z']) err += (p[g][k] - targetPose[g][k]) ** 2;
+        }
+        if (err < bestErr) {
+          bestErr = err;
+          bestU = u;
+        }
+      }
+      return bestU;
+    };
+
+    facts.sitAt = findClosestFrame('lieDown', 0, 0.6, clips.sit.pose(0));
+    const idle0 = clips.idle.pose(0);
+    facts.riseAt = 0.35;
+    for (let i = 0; i <= 100; i++) {
+      if (clips.wake.pose(i / 100).pelvis.y > 0.8 * idle0.pelvis.y) {
+        facts.riseAt = i / 100;
+        break;
+      }
+    }
+
+    facts.gait = {};
+    for (const gName of ['walk', 'run']) {
+      const info = {
+        stride: clips[gName].strideLength || (getClips().strideLength || {})[gName] || 60,
+        mid: {},
+        air: [],
+      };
+      for (const leg of ALL_LEGS) info.mid[leg] = [1e9, -1e9];
+      const airborne = [];
+      for (let i = 0; i < 72; i++) {
+        const p = clips[gName].pose(i / 72);
+        let minY = 1e9;
+        for (const leg of ALL_LEGS) {
+          minY = min(minY, p[leg].y);
+          info.mid[leg][0] = min(info.mid[leg][0], p[leg].z);
+          info.mid[leg][1] = max(info.mid[leg][1], p[leg].z);
+        }
+        airborne.push(minY > 0.4);
+      }
+      for (const leg of ALL_LEGS) info.mid[leg] = (info.mid[leg][0] + info.mid[leg][1]) / 2;
+      for (let i = 0; i < 72; i++) {
+        if (!airborne[i]) {
+          info.air.push(-1);
+          continue;
+        }
+        let back = 0, fwd = 0;
+        while (back < 72 && airborne[(i - back - 1 + 72) % 72]) back++;
+        while (fwd < 72 && airborne[(i + fwd + 1) % 72]) fwd++;
+        info.air.push((back + 0.5) / (back + fwd + 1));
+      }
+      info.airAt = (u) => info.air[floor(frac(u) * 72) % 72];
+      facts.gait[gName] = info;
+    }
+
+    const pawClip = clips.pawLeft;
+    facts.hit = pawClip.hit || 0.4;
+    facts.reach = ((pawClip.reach && pawClip.reach.z) || clips.pawLeft.pose(facts.hit).legFL.z) + 1.8;
+    facts.spin = ((clips.loading.pose(0.02).spinner.phase - clips.loading.pose(0).spinner.phase + 1) % 1) / 0.02 / clips.loading.duration;
+    facts.spin0 = clips.loading.pose(0).spinner.phase;
+    return facts;
+  }
+
+  // =========================================================================
+  // 3. CatController
+  // =========================================================================
+  function createController(options) {
+    const opts = Object.assign({ x: 0, y: 0, scale: 1, reducedMotion: false, heading: DEFAULT_HEADING }, options);
+    const facts = buildClipFacts();
+    const clips = facts.C;
+    const reach = facts.reach;
+
+    let scale = opts.scale;
+    let reducedMotion = !!opts.reducedMotion;
+    let boundW = Infinity, boundH = Infinity;
+
+    const listeners = { state: new Set(), hit: new Set(), meow: new Set() };
+    const emit = (ev, payload) => {
+      for (const fn of [...listeners[ev]]) fn(payload);
+    };
+
+    const toWorldX = (sx) => sx / scale;
+    const toWorldZ = (sy) => sy / (scale * SE);
+    const toScreenX = (wx) => wx * scale;
+    const toScreenY = (wz) => wz * scale * SE;
+
+    const pointer = { x: opts.x, y: opts.y, t: null, hist: [], seen: false };
+    const shaker = new ShakeDetector();
+
+    let clockMs = 0;
+    let holdBlend = 0, holdX = 0, holdZ = 0;
+    let shakeInfo = { n: 0, kind: null };
+    let shakeArmed = true;
+    let lastStrokeMs = -1e9, hardCooldownUntil = -1e9, softCooldownUntil = -1e9;
+    let pendingShakeClip = null;
+    let didSoftShake = false;
+
+    const root = { x: 0, z: 0 };
+    const vel = { x: 0, z: 0 };
+    let yaw = opts.heading;
+    let yawVel = 0;
+    let turnDirLock = 0;
+    let desiredYaw = opts.heading;
+
+    root.x = toWorldX(pointer.x) - reach * sin(yaw);
+    root.z = toWorldZ(pointer.y) - reach * cos(yaw);
+
+    let aimWorld = { x: toWorldX(pointer.x), z: toWorldZ(pointer.y) };
+    let dash = null;
+    let backPressure = 0;
+    let isChasing = false;
+    let sideStepSign = 0;
+    let autoTurn = null;
+    let demoOrbit = null;
+    let pendingRestState = null;
+    let smoothedSpeed = 0;
+    let gait = 'idle';
+    let gaitPhase = 0;
+    let idlePhase = 0;
+    let stopTimer = 0;
+    let runWarmup = 0;
+    let airFactor = 0;
+    let wakeHop = 0;
+    let runBounceY = 0;
+    let idleSec = 0;
+    const anchor = { x: pointer.x, y: pointer.y };
+    let wakeSlop = 0;
+
+    let clipState = { name: 'idle', t: 0 };
+    let loadingActive = false;
+    let loadingUntilMs = 0;
+    let spinnerPhase = 0;
+    let spinnerAlpha = 0;
+
+    let activeSwat = null;
+    let swatQueue = [];
+    let dashSwatQueue = null;
+    let reportedState = 'idle';
+    let meowOverlay = null;
+    let grabState = null;
+
+    const rollState = { d: 0, dir: 1, rate: 0, until: -1e9, demo: -1e9 };
+    const prevPacked = new Float64Array(N_CHANNELS);
+    const prevPrevPacked = new Float64Array(N_CHANNELS);
+    const curPacked = new Float64Array(N_CHANNELS);
+    const blendDiff = new Float64Array(N_CHANNELS);
+    const blendVel = new Float64Array(N_CHANNELS);
+    let activeBlend = null;
+    let lastDt = 1 / 60;
+    let fxClock = 0;
+    let dizzyEyePhase = 0;
+
+    const bodySpring = { vx: 0, vz: 0, tx: 0, tz: 0, ax: 0, az: 0 };
+    const tailTurnSpring = { x: 0, v: 0 };
+    const headLook = { yaw: 0, ex: 0, ey: 0, w: 1 };
+    const feet = {};
+    let lastSnapshot = null;
+
+    const isSpinClip = (n) => n === 'spinFall' || n === 'purr360';
+    const isRestClip = (n) => n === 'sit' || n === 'lieDown' || n === 'sleep';
+
+    function startBlend(dur) {
+      activeBlend = { dur, t: 0, fresh: true };
+    }
+
+    function switchClip(name, blendDur, startT) {
+      if (isSpinClip(clipState.name) || clipState.name === 'lieDown') {
+        const bakedYaw = prevPacked[ROOT_YAW_CH];
+        yaw = wrap(yaw + bakedYaw);
+        desiredYaw = wrap(desiredYaw + bakedYaw);
+        prevPrevPacked[ROOT_YAW_CH] -= bakedYaw;
+        prevPacked[ROOT_YAW_CH] = 0;
+        yawVel = 0;
+      }
+      clipState = { name, t: startT || 0 };
+      startBlend(blendDur);
+    }
+
+    function triggerDash() {
+      const dist = hypot(toWorldX(pointer.x) - root.x, toWorldZ(pointer.y) - root.z) - reach;
+      dash = { v: 0, max: clamp(dist / TUNE.dash, 500, 9000) };
+    }
+
+    function pointerMove(x, y, tMs) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (tMs == null || !Number.isFinite(tMs)) tMs = clockMs;
+      x = clamp(x, 0, boundW);
+      y = clamp(y, 0, boundH);
+
+      const jump = hypot(x - pointer.x, y - pointer.y);
+      const dtMs = pointer.t == null ? 1e9 : tMs - pointer.t;
+      if (dtMs < 0) tMs = pointer.t;
+      const isTeleport = jump > TUNE.jumpPx && (dtMs > 70 || !pointer.seen);
+
+      pointer.x = x;
+      pointer.y = y;
+      pointer.t = tMs;
+      pointer.seen = true;
+
+      if (isTeleport) {
+        triggerDash();
+        shaker.reset();
+        pointer.hist.length = 0;
+      }
+      pointer.hist.push({ x, y, t: tMs });
+      if (pointer.hist.length > 400) pointer.hist.splice(0, 200);
+
+      if (demoOrbit && hypot(x - demoOrbit.px, y - demoOrbit.py) > 18) demoOrbit = null;
+      if (!isTeleport && !demoOrbit && shaker.add(x, y, tMs)) {
+        const info = (shakeInfo = shaker.read(tMs));
+        if (info.n >= 2) lastStrokeMs = tMs;
+        if (info.kind) {
+          if (
+            clipState.name !== 'spinFall' &&
+            !grabState &&
+            shakeArmed &&
+            tMs >= hardCooldownUntil &&
+            !(info.kind === 'soft' && (didSoftShake || tMs < softCooldownUntil || clipState.name === 'purr360'))
+          ) {
+            pendingShakeClip = info.kind === 'hard' ? 'spinFall' : 'purr360';
+            shakeArmed = false;
+          }
+        }
+      }
+    }
+
+    function scroll(dx, dy, tMs) {
+      const delta = abs(dy) >= abs(dx) ? +dy : +dx;
+      if (!delta || !Number.isFinite(delta)) return;
+      rollState.d += clamp(delta, -600, 600);
+      rollState.dir = sign(delta);
+      rollState.until = max(rollState.until, (tMs != null && Number.isFinite(tMs) ? min(tMs, clockMs + 100) : clockMs) + TUNE.roll.quiet * 1000);
+    }
+
+    function pointerLeave() {
+      shaker.reset();
+      shakeInfo = { n: 0, kind: null };
+      pointer.seen = false;
+    }
+
+    function wakeFromRest(urgent) {
+      const cur = clipState.name;
+      const toIdle = (dur) => {
+        switchClip('idle', dur);
+        gait = 'idle';
+        idlePhase = 0;
+      };
+      if (cur === 'sit' || cur === 'loading' || cur === 'roll' || (cur === 'lieDown' && clipState.t < facts.sitAt + 0.12)) {
+        toIdle(0.17);
+      } else if (cur === 'purr360') {
+        toIdle(0.14);
+      } else if (cur === 'lieDown' || cur === 'sleep') {
+        switchClip('wake', cur === 'sleep' ? 0.05 : 0.12);
+        clipState.full = !urgent;
+        if (urgent && !reducedMotion) wakeHop = 1;
+      } else if (cur === 'wake' && urgent && clipState.full) {
+        if (clipState.t > facts.riseAt) toIdle(0.16);
+        else clipState.full = false;
+      }
+    }
+
+    function enqueueSwat(side) {
+      if (clipState.name === 'purr360') switchClip('idle', 0.12);
+      if (isRestClip(clipState.name) || clipState.name === 'wake' || clipState.name === 'loading' || clipState.name === 'roll') {
+        switchClip('idle', 0.13);
+        idlePhase = 0;
+        gait = 'idle';
+      }
+      if (!activeSwat) {
+        activeSwat = { side, t: 0, hit: false };
+        swatQueue = [];
+        return;
+      }
+      if (swatQueue.length < 3) swatQueue.push(side);
+      else swatQueue[2] = side;
+    }
+
+    function press(side, x, y, tMs) {
+      if (!PAW_CLIPS[side]) side = 'left';
+      if (Number.isFinite(x) && Number.isFinite(y) && x != null && y != null) {
+        pointerMove(x, y, tMs);
+      }
+      demoOrbit = null;
+      pendingRestState = null;
+      idleSec = 0;
+      anchor.x = pointer.x;
+      anchor.y = pointer.y;
+      wakeSlop = 0;
+
+      if (clipState.name === 'spinFall' || (grabState && grabState.on)) return;
+      if (dashSwatQueue) {
+        dashSwatQueue.push(side);
+        if (dashSwatQueue.length > 3) dashSwatQueue.shift();
+        return;
+      }
+      if (dash) {
+        wakeFromRest(true);
+        dashSwatQueue = [side];
+        return;
+      }
+      enqueueSwat(side);
+    }
+
+    function meow(loud) {
+      if (clipState.name === 'spinFall') return;
+      loud = loud == null || !Number.isFinite(loud) ? 1 : clamp(+loud, 0, 1);
+      idleSec = 0;
+      wakeSlop = 0;
+      anchor.x = pointer.x;
+      anchor.y = pointer.y;
+      emit('meow', { loud });
+
+      if (clipState.name === 'lieDown' || clipState.name === 'sleep' || clipState.name === 'wake') {
+        switchClip('idle', 0.16);
+        idlePhase = 0;
+        gait = 'idle';
+      }
+      if (!meowOverlay) {
+        meowOverlay = { t: 0, clock: 0, loud, to: loud };
+        return;
+      }
+      const MT = getClips().MEOW;
+      const mAt = getClips().meowAt;
+      meowOverlay.to = loud;
+      if (meowOverlay.t > MT.down) {
+        const curEnv = mAt(meowOverlay.t);
+        let lo = 0.05, hi = MT.up;
+        for (let i = 0; i < 12; i++) {
+          const mid = (lo + hi) / 2;
+          if (mAt(mid) < curEnv) lo = mid;
+          else hi = mid;
+        }
+        meowOverlay.t = lo;
+      } else if (meowOverlay.t > MT.up) {
+        meowOverlay.t = MT.up;
+      }
+    }
+
+    function grab(cfg) {
+      if (clipState.name === 'spinFall') return false;
+      cfg = cfg || {};
+      demoOrbit = null;
+      autoTurn = null;
+      pendingRestState = null;
+      dashSwatQueue = null;
+      activeSwat = null;
+      swatQueue = [];
+      wakeSlop = 0;
+      if (clipState.name !== 'idle') {
+        switchClip('idle', 0.16);
+        idlePhase = 0;
+        gait = 'idle';
+      }
+      const prev = grabState;
+      grabState = {
+        on: true,
+        g: prev ? prev.g : 0,
+        h: cfg.height || 0,
+        dy: cfg.dy || 0,
+        off: prev ? prev.off : 0,
+        t: prev ? prev.t : 0,
+        until: cfg.until || Infinity,
+        x: 0,
+        z: 0,
+      };
+      return true;
+    }
+
+    function drop() {
+      if (grabState) grabState.on = false;
+    }
+
+    function bestFrontFacingYaw() {
+      const cur = wrap(yaw);
+      const lo = -1.35, hi = -0.5;
+      const edgePenalty = (ang) => {
+        const sx = toScreenX(toWorldX(pointer.x) - reach * sin(ang));
+        const sy = toScreenY(toWorldZ(pointer.y) - reach * cos(ang));
+        return 0.06 * max(0, 20 - sx / scale, sx / scale - (boundW / scale - 20)) + (sy > 60 * scale && sy < boundH ? 0 : 50);
+      };
+      if (cur > lo && cur < hi && !edgePenalty(cur)) return cur;
+      let best = null, bestCost = 1e9;
+      for (let i = -20; i <= 20; i++) {
+        const ang = (i * PI) / 20;
+        const cost = abs(wrap(ang - cur)) + 3 * abs(wrap(ang - clamp(ang, lo + 0.25, hi - 0.25))) + edgePenalty(ang);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = ang;
+        }
+      }
+      return best;
+    }
+
+    function enterRestClip(name) {
+      pendingRestState = null;
+      idleSec = name === 'sleep' ? TUNE.sleepAfter : TUNE.sitAfter;
+      switchClip(name, name === 'lieDown' ? 0.16 : 0.32);
+    }
+
+    function trigger(clipName) {
+      if (grabState && grabState.until < Infinity) drop();
+      if (!clips[clipName]) return;
+      demoOrbit = null;
+      dash = null;
+      autoTurn = null;
+      pendingRestState = null;
+
+      const lockAnchor = () => {
+        idleSec = 0;
+        anchor.x = pointer.x;
+        anchor.y = pointer.y;
+        wakeSlop = 24;
+      };
+
+      const swatSide = Object.keys(PAW_CLIPS).find((s) => PAW_CLIPS[s] === clipName);
+      if (swatSide) {
+        if (clipState.name !== 'spinFall') {
+          enqueueSwat(swatSide);
+          idleSec = 0;
+        }
+        return;
+      }
+
+      activeSwat = null;
+      swatQueue = [];
+      dashSwatQueue = null;
+
+      if (isSpinClip(clipName)) {
+        pendingShakeClip = clipName;
+        shakeArmed = false;
+        lockAnchor();
+        return;
+      }
+      if (clipName === 'meow') {
+        meow(1);
+        return;
+      }
+      if (clipName === 'stretch') {
+        lockAnchor();
+        grab({ until: clockMs + 2400 });
+        return;
+      }
+      if (clipName === 'roll') {
+        rollState.dir = 1;
+        rollState.rate = 1800;
+        rollState.demo = clockMs + TUNE.roll.demo * 1000;
+        rollState.until = rollState.demo;
+        lockAnchor();
+        return;
+      }
+      if (clipName === 'loading') {
+        loadingUntilMs = clockMs + 4000;
+        lockAnchor();
+        return;
+      }
+      if (clipName === 'walk' || clipName === 'run') {
+        const isRun = clipName === 'run' && !reducedMotion;
+        const rad = isRun ? 135 : 46;
+        const spd = isRun ? 340 : 105;
+        const cx = Number.isFinite(boundW) ? toWorldX(boundW / 2) - root.x : 1;
+        const cz = Number.isFinite(boundH) ? toWorldZ(boundH / 2) - root.z : 0;
+        const turnSign = cx * cos(yaw) - cz * sin(yaw) >= 0 ? 1 : -1;
+        wakeFromRest(true);
+        if (clipState.name === 'spinFall') return;
+        demoOrbit = {
+          t: 0,
+          dur: (TAU * rad) / spd,
+          r: rad,
+          s: turnSign,
+          yaw,
+          x: toWorldX(pointer.x),
+          z: toWorldZ(pointer.y),
+          px: pointer.x,
+          py: pointer.y,
+        };
+        lockAnchor();
+        return;
+      }
+
+      lockAnchor();
+      if (isRestClip(clipName)) {
+        if (abs(wrap(bestFrontFacingYaw() - yaw)) > 0.05 || clipState.name === 'spinFall') {
+          if (clipState.name !== 'idle') {
+            switchClip('idle', 0.16);
+            idlePhase = 0;
+          }
+          gait = 'idle';
+          pendingRestState = clipName;
+          return;
+        }
+        enterRestClip(clipName);
+      } else if (clipName === 'idle') {
+        switchClip('idle', 0.16);
+        idlePhase = 0;
+        gait = 'idle';
+      } else {
+        switchClip(clipName, 0.32);
+        clipState.full = true;
+      }
+    }
+
+    function pointerVelocity() {
+      const hist = pointer.hist;
+      if (hist.length < 2) return { x: 0, y: 0 };
+      const latest = max(clockMs, hist[hist.length - 1].t);
+      const backMs = latest - 50;
+      let idx = hist.length - 1;
+      while (idx > 0 && hist[idx].t > backMs) idx--;
+      let p0 = hist[idx];
+      if (p0.t < backMs && idx + 1 < hist.length) {
+        const p1 = hist[idx + 1];
+        const f = clamp((backMs - p0.t) / max(1, p1.t - p0.t), 0, 1);
+        p0 = p1.t - p0.t > 120 ? p1 : { x: mix(p0.x, p1.x, f), y: mix(p0.y, p1.y, f) };
+      }
+      const pLast = hist[hist.length - 1];
+      return { x: (pLast.x - p0.x) / 0.05, y: (pLast.y - p0.y) / 0.05 };
+    }
+
+    function stepLocomotion(dt, goal, goalVel) {
+      let dx = goal.x - root.x;
+      let dz = goal.z - root.z;
+      let dist = hypot(dx, dz) || 1e-6;
+      const ptrSpeed = hypot(goalVel.x, goalVel.z * TILT_POW);
+
+      if (!isChasing && backPressure > 7 && ptrSpeed > 110 && !holdBlend && !autoTurn) isChasing = true;
+      if (isChasing && (ptrSpeed < 70 || holdBlend || dx * goalVel.x + dz * goalVel.z > 0.3 * reach * hypot(goalVel.x, goalVel.z))) {
+        isChasing = false;
+      }
+
+      const leadSec = mix(TUNE.lead[0], TUNE.lead[1], ss(150, 420, ptrSpeed)) * (1 - holdBlend);
+      let lx = goalVel.x * leadSec;
+      let lz = goalVel.z * leadSec;
+      const lMag = hypot(lx, lz);
+      const maxLead = 1.6 * reach;
+      if (lMag > maxLead) {
+        lx *= maxLead / lMag;
+        lz *= maxLead / lMag;
+      }
+      const ax = dx + lx;
+      const az = dz + lz;
+
+      if (autoTurn) {
+        desiredYaw = wrap(desiredYaw + clamp(wrap(autoTurn.to - desiredYaw), -autoTurn.w * dt, autoTurn.w * dt));
+      } else if (isChasing) {
+        desiredYaw = atan2(goalVel.x, goalVel.z);
+      } else if (holdBlend < 0.3 && hypot(ax, az) > mix(0.45, 0.2, ss(150, 420, ptrSpeed)) * reach) {
+        desiredYaw = atan2(ax, az);
+      }
+
+      let yawErr = wrap(desiredYaw - yaw);
+      if (abs(yawErr) > 2.6 && !turnDirLock) turnDirLock = sin(yaw) > 0 ? -1 : 1;
+      if (abs(yawErr) > 2.4 && turnDirLock && sign(yawErr) !== turnDirLock) yawErr += TAU * turnDirLock;
+      else turnDirLock = abs(yawErr) > 0.6 ? sign(yawErr) : 0;
+
+      const kTurn = TUNE.turn;
+      const yawAcc = kTurn * kTurn * yawErr - 2 * kTurn * yawVel;
+      yawVel = clamp(yawVel + yawAcc * dt, -TUNE.turnMax, TUNE.turnMax);
+      yaw = wrap(yaw + yawVel * dt);
+
+      const prevX = root.x, prevZ = root.z;
+      if (autoTurn) {
+        const tx = goal.x - reach * sin(yaw) - root.x;
+        const tz = goal.z - reach * cos(yaw) - root.z;
+        const step = min(1, (700 * dt) / (hypot(tx, tz) || 1));
+        root.x += tx * step;
+        root.z += tz * step;
+      } else if (dist > reach) {
+        const excess = dist - reach;
+        let remain;
+        if (dash) {
+          dash.max = max(dash.max, excess / 0.35);
+          dash.v = min(dash.v + (dash.max / 0.07) * dt, dash.max, excess / 0.055 + 40);
+          remain = max(0, excess - dash.v * dt);
+          if (remain < 5) dash = null;
+        } else {
+          remain = min(excess * exp(-dt / TUNE.tow), TUNE.towMax);
+        }
+        root.x += (dx / dist) * (excess - remain);
+        root.z += (dz / dist) * (excess - remain);
+      } else {
+        dash = null;
+      }
+
+      if (!autoTurn && !dash) {
+        dx = goal.x - root.x;
+        dz = goal.z - root.z;
+        dist = hypot(dx, dz) || 1e-6;
+        const sy = sin(yaw), cy = cos(yaw);
+        const frontAlign = dist < 0.45 * reach ? 1 : ss(-0.1, 0.7, (dx * sy + dz * cy) / dist);
+        const rx = dx - reach * sy;
+        const rz = dz - reach * cy;
+        const rLen = hypot(rx, rz);
+        const backSpeed =
+          TUNE.back *
+          (rLen / (hypot(rx, rz * TILT_POW) || 1)) *
+          frontAlign *
+          (1 - 0.92 * ss(260, 700, ptrSpeed)) *
+          (dist < reach + 0.5 ? 1 : 0.4) *
+          (isChasing ? 0.15 : 1);
+        const pushK = ss(4, 13, backPressure) * (1 - ss(95, 125, ptrSpeed));
+        const fwdVel = goalVel.x * sy + goalVel.z * cy;
+        const step = (1 - 0.85 * pushK * ss(4, 25, -fwdVel)) * min(rLen * (1 - exp(-dt / TUNE.backLag)), backSpeed * dt);
+
+        if (rLen > 1e-6) {
+          root.x += (rx / rLen) * step;
+          root.z += (rz / rLen) * step;
+        }
+        if (fwdVel < -4) {
+          backPressure = min(60, backPressure - fwdVel * dt * hypot(sy, cy * TILT_POW));
+          const latVel = goalVel.x * cy - goalVel.z * sy;
+          if (abs(latVel) > 0.3 * ptrSpeed ? backPressure < 10 : !sideStepSign) {
+            sideStepSign = abs(latVel) > 0.3 * ptrSpeed ? (latVel > 0 ? -1 : 1) : sy > 0 ? 1 : -1;
+          }
+          const sideStep = min(5.5 * pushK * -fwdVel, 430) * dt;
+          root.x += cy * sideStep * sideStepSign;
+          root.z -= sy * sideStep * sideStepSign;
+        } else {
+          backPressure = max(0, backPressure - 40 * dt - max(0, fwdVel) * dt);
+          if (!backPressure) sideStepSign = 0;
+        }
+      }
+
+      vel.x = (root.x - prevX) / dt;
+      vel.z = (root.z - prevZ) / dt;
+    }
+
+    function matchGaitPhase(gaitName) {
+      let bestU = 0, bestErr = 1e9;
+      const cy = cos(yaw), sy = sin(yaw);
+      for (let i = 0; i < 24; i++) {
+        const p = clips[gaitName].pose(i / 24);
+        let err = 0;
+        for (const leg of ALL_LEGS) {
+          const f = feet[leg];
+          if (!f) return 0;
+          const dx = f.x - root.x, dz = f.z - root.z;
+          const localZ = dx * sy + dz * cy;
+          err += (localZ - p[leg].z) ** 2 + 2 * (f.y - p[leg].y) ** 2;
+        }
+        if (err < bestErr) {
+          bestErr = err;
+          bestU = i / 24;
+        }
+      }
+      return bestU;
+    }
+
+    function applySwatOverlay(pose, dt) {
+      const clipKey = () => PAW_CLIPS[activeSwat.side];
+      const rate = swatQueue.length ? 1.7 : 1;
+      activeSwat.t += (dt / clips[clipKey()].duration) * (activeSwat.t < facts.hit ? rate : rate * 1.25);
+
+      if (activeSwat.t >= facts.hit && !activeSwat.hit) {
+        activeSwat.hit = true;
+        activeSwat.now = true;
+        activeSwat.hx = aimWorld.x;
+        activeSwat.hz = aimWorld.z;
+      }
+      if (swatQueue.length && activeSwat.hit && !activeSwat.now && activeSwat.t > facts.hit + 0.08) {
+        activeSwat = { side: swatQueue.shift(), t: 0.1, hit: false, chained: true };
+        startBlend(0.07);
+      }
+      if (activeSwat.t >= 1) {
+        activeSwat = null;
+        idleSec = 0;
+        return;
+      }
+
+      const clip = clips[clipKey()];
+      const swatPose = clip.pose(activeSwat.t, yaw);
+      const swatBase = clip.pose(0, yaw);
+      const activeLegs = PAW_LEGS[activeSwat.side];
+      const moving = gait === 'idle' ? 0 : 1;
+      activeSwat.mv = activeSwat.mv == null ? moving : activeSwat.mv + (moving - activeSwat.mv) * (1 - exp(-dt / 0.05));
+      const wLeg = (activeSwat.chained ? 1 : ss(0, 0.1, activeSwat.t)) * (1 - ss(0.76, 1, activeSwat.t));
+      const mv = activeSwat.mv;
+
+      for (const g in swatPose) {
+        if (g === 'spinner' || g === 'shadow') continue;
+        if (activeLegs.includes(g)) {
+          for (const k in swatPose[g]) pose[g][k] = mix(pose[g][k], swatPose[g][k], wLeg);
+          continue;
+        }
+        const wBody =
+          g === 'fx' ? 1 :
+          ALL_LEGS.includes(g) ? 1 - mv :
+          g === 'pelvis' ? 1 - 0.55 * mv :
+          g === 'root' ? 1 - 0.6 * mv :
+          g === 'chest' ? 1 - 0.3 * mv :
+          1 - 0.15 * mv;
+        for (const k in swatPose[g]) {
+          if (!(g === 'fx' && k === 'phase')) {
+            pose[g][k] += (swatPose[g][k] - swatBase[g][k]) * wBody;
+          }
+        }
+      }
+    }
+
+    function applySecondaryInertia(pose, dt, goalVel, goalX, goalZ) {
+      const curName = clipState.name;
+      const isFree = curName === 'idle' && !reducedMotion;
+      headLook.w += ((isFree ? 1 : curName === 'sit' || curName === 'loading' ? 0.25 : 0) - headLook.w) * (1 - exp(-dt / 0.09));
+
+      const subDt = dt / 4;
+      for (let i = 0; i < 4; i++) {
+        bodySpring.vx += (vel.x - bodySpring.vx) * (1 - exp(-subDt / 0.03));
+        bodySpring.vz += (vel.z - bodySpring.vz) * (1 - exp(-subDt / 0.03));
+        bodySpring.ax += ((bodySpring.vx - bodySpring.tx) * 300 - bodySpring.ax * 17) * subDt;
+        bodySpring.az += ((bodySpring.vz - bodySpring.tz) * 300 - bodySpring.az * 17) * subDt;
+        bodySpring.tx += bodySpring.ax * subDt;
+        bodySpring.tz += bodySpring.az * subDt;
+
+        tailTurnSpring.v += ((clamp(yawVel, -9, 9) * 0.075 - tailTurnSpring.x) * 210 - tailTurnSpring.v * 13) * subDt;
+        tailTurnSpring.x += tailTurnSpring.v * subDt;
+      }
+      if (reducedMotion) return;
+
+      const cy = cos(yaw), sy = sin(yaw);
+      const lagX = bodySpring.tx - bodySpring.vx;
+      const lagZ = bodySpring.tz - bodySpring.vz;
+      const w = headLook.w;
+      const surge = softCap((lagX * sy + lagZ * cy) * 0.02, 6) * w;
+      const sway = softCap((lagX * cy - lagZ * sy) * 0.016, 4) * w;
+
+      pose.pelvis.z += surge * 0.4;
+      pose.chest.z += surge * 0.8;
+      pose.head.z += surge * 1.35;
+      pose.head.y -= abs(surge) * 0.3;
+      pose.chest.y -= abs(surge) * 0.15;
+      pose.head.pitch += surge * 0.022;
+      pose.pelvis.x += sway * 0.3;
+      pose.chest.x += sway * 0.6;
+      pose.head.x += sway * 1.1;
+      pose.head.roll -= sway * 0.02;
+      pose.earL.pitch += max(0, -surge) * 0.02;
+      pose.earR.pitch += max(0, -surge) * 0.02;
+
+      const tailWhip = softCap(tailTurnSpring.x, 0.75) * w;
+      pose.tail.side -= tailWhip * 0.6;
+      pose.tail.curlSide -= tailWhip * 1.5;
+      pose.tail.curlUp += softCap(surge * 0.05, 0.3);
+
+      const lx = goalX + goalVel.x * TUNE.look - root.x;
+      const lz = goalZ + goalVel.z * TUNE.look - root.z;
+      const lookDist = hypot(lx, lz);
+      let targetHeadYaw = 0, targetEyeX = 0, targetEyeY = 0;
+      if (isFree && lookDist > 0.5 * reach) {
+        const relAng = wrap(atan2(lx, lz) - yaw);
+        targetHeadYaw = clamp(relAng, -0.85, 0.85) * (abs(relAng) > 2.6 ? 0.3 : 1);
+        targetEyeX = clamp(relAng * 1.4, -1, 1);
+        targetEyeY = -clamp((reach - lookDist) / reach, 0, 0.6) + 0.35 * (activeSwat ? 1 : 0) * -1;
+      }
+      const kLook = 1 - exp(-dt / 0.055);
+      headLook.yaw += (targetHeadYaw * 0.8 - headLook.yaw) * kLook;
+      headLook.ex += (targetEyeX - headLook.ex) * kLook;
+      headLook.ey += (targetEyeY - headLook.ey) * kLook;
+
+      pose.head.yaw += headLook.yaw * w;
+      pose.head.roll -= headLook.yaw * 0.12 * w;
+      pose.eyes.lookX = clamp(pose.eyes.lookX + headLook.ex * w, -1, 1);
+      pose.eyes.lookY = clamp(pose.eyes.lookY + headLook.ey * w, -1, 1);
+    }
+
+    function applyFootPlanting(pose, dt, curName, activeReachLegs, airborneLift) {
+      const totalYaw = yaw + pose.root.yaw;
+      const cy = cos(totalYaw), sy = sin(totalYaw);
+      const wx0 = root.x + pose.root.x;
+      const wz0 = root.z + pose.root.z;
+      const canPlant = curName === 'idle' || curName === 'sit' || curName === 'loading';
+      const unplanted = airborneLift > 1.2 || !canPlant;
+      const steppingCount = ALL_LEGS.filter((l) => feet[l] && feet[l].step).length;
+      const isSettled = smoothedSpeed < 14 && abs(yawVel) < 0.6;
+      const moveEnergy = hypot(vel.x, vel.z * TILT_POW) + abs(yawVel) * 20;
+      const stepDur = clamp(0.17 - moveEnergy * 2e-4, 0.09, 0.17);
+      const candidates = [];
+
+      for (const legName of ALL_LEGS) {
+        const lp = pose[legName];
+        const bx = wx0 + lp.x * cy + lp.z * sy;
+        const bz = wz0 - lp.x * sy + lp.z * cy;
+        const st = feet[legName] || (feet[legName] = { x: bx, z: bz, y: lp.y, rx: 0, rz: 0, h: 0, step: null, down: true });
+        st.bx = bx;
+        st.bz = bz;
+        st.curl = lp.curl;
+        st.by = lp.y;
+
+        if (unplanted || lp.y > 0.9 || activeReachLegs.includes(legName)) {
+          st.step = null;
+          st.down = false;
+          const decay = exp(-dt / (activeReachLegs.includes(legName) ? 0.03 : unplanted ? 0.05 : 0.04));
+          st.rx *= decay;
+          st.rz *= decay;
+          st.h *= decay;
+        } else if (st.step) {
+          const s = st.step;
+          s.u = min(1, s.u + dt / s.dur);
+          const prog = ss(0, 1, s.u);
+          const aimFollow = s.tx == null ? 1 : 1 - ss(0.35, 0.7, s.u);
+          const leadX = bx + clamp(vel.x * s.dur * 0.6, -14, 14);
+          const leadZ = bz + clamp(vel.z * s.dur * 0.6, -14, 14);
+          s.tx = aimFollow === 1 ? leadX : mix(s.tx, leadX, aimFollow);
+          s.tz = aimFollow === 1 ? leadZ : mix(s.tz, leadZ, aimFollow);
+          st.rx = mix(s.x, s.tx, prog) - bx;
+          st.rz = mix(s.z, s.tz, prog) - bz;
+          st.h = s.h * sin(PI * s.u);
+          st.curl = max(st.curl, 0.5 * sin(PI * s.u));
+          if (s.u >= 1) {
+            st.step = null;
+            st.down = true;
+            st.h = 0;
+          }
+        } else {
+          if (st.down) {
+            st.rx = st.x - bx;
+            st.rz = st.z - bz;
+          } else {
+            st.down = true;
+          }
+          st.h *= exp(-dt / 0.03);
+          if (airFactor > 0 && gait !== 'idle') {
+            const d = exp((-dt / 0.05) * airFactor);
+            st.rx *= d;
+            st.rz *= d;
+          }
+          candidates.push([hypot(st.rx, st.rz * TILT_POW), legName, st]);
+        }
+      }
+
+      candidates.sort((a, b) => b[0] - a[0]);
+      const opposite = { legFL: 'legFR', legFR: 'legFL', legBL: 'legBR', legBR: 'legBL' };
+      const minStep = isSettled && gait === 'idle' ? TUNE.settleAt : TUNE.stepAt;
+      const maxStep = TUNE.stepMax * (gait === 'run' ? 1.4 : 1);
+      let activeSteps = steppingCount;
+
+      for (const [slip, legName, st] of candidates) {
+        if (slip > maxStep || (slip > minStep && activeSteps < 2 && !feet[opposite[legName]].step)) {
+          st.step = {
+            u: 0,
+            dur: slip > maxStep ? stepDur * 0.75 : stepDur,
+            x: st.x,
+            z: st.z,
+            h: clamp(3 + slip * 0.35, 3, 9),
+          };
+          activeSteps++;
+        }
+      }
+
+      for (const legName of ALL_LEGS) {
+        const st = feet[legName];
+        const lp = pose[legName];
+        let wx = st.bx + st.rx;
+        let wz = st.bz + st.rz;
+
+        if (grabState && !activeSwat && activeReachLegs.includes(legName)) {
+          const cY = cos(yaw), sY = sin(yaw), g = grabState.g;
+          let ox = aimWorld.x - (root.x + reach * sY);
+          let oz = aimWorld.z - (root.z + reach * cY);
+          const oLen = hypot(ox, oz);
+          if (oLen > 26) { ox *= 26 / oLen; oz *= 26 / oLen; }
+          grabState.x = root.x + reach * sY + ox;
+          grabState.z = root.z + reach * cY + oz;
+          wx += ox * g;
+          wz += oz * g;
+          pose.chest.x += (ox * cY - oz * sY) * 0.15 * g;
+          pose.chest.z += (ox * sY + oz * cY) * 0.15 * g;
+        } else if (activeReachLegs.includes(legName)) {
+          const clip = clips[PAW_CLIPS[activeSwat.side]];
+          const hitLeg = clip.pose(facts.hit, yaw)[legName];
+          const ref = { x: activeReachLegs.length > 1 ? 0 : hitLeg.x, z: hitLeg.z };
+          const leanK = 0.25 / activeReachLegs.length;
+          const env = ss(0.12, facts.hit, activeSwat.t) * (1 - ss(0.56, 0.86, activeSwat.t));
+          const cY = cos(yaw), sY = sin(yaw);
+          const fwdR = ref.z + 1.8;
+          const tx = activeSwat.hit ? activeSwat.hx : aimWorld.x;
+          const tz = activeSwat.hit ? activeSwat.hz : aimWorld.z;
+          let ox = tx - (root.x + ref.x * cY + fwdR * sY);
+          let oz = tz - (root.z - ref.x * sY + fwdR * cY);
+          const oLen = hypot(ox, oz);
+          if (oLen > 26) { ox *= 26 / oLen; oz *= 26 / oLen; }
+          const cx = ox * env, cz = oz * env;
+          wx += cx;
+          wz += cz;
+          pose.chest.x += (cx * cY - cz * sY) * leanK;
+          pose.chest.z += (cx * sY + cz * cY) * leanK;
+        }
+
+        st.x = wx;
+        st.z = wz;
+        st.y = lp.y + st.h;
+        const relX = wx - wx0;
+        const relZ = wz - wz0;
+        lp.x = relX * cy - relZ * sy;
+        lp.z = relX * sy + relZ * cy;
+        lp.y = st.y;
+        lp.curl = st.curl;
+      }
+    }
+
+    function update(dt, nowMs) {
+      dt = clamp(+dt || 0, 0, 0.05);
+      clockMs = nowMs != null && Number.isFinite(nowMs) ? nowMs : clockMs + dt * 1000;
+      if (dt < 1e-4) {
+        if (lastSnapshot) return lastSnapshot;
+        dt = 1e-4;
+      }
+
+      const ptrVel = pointerVelocity();
+      const ptrSpeedPx = hypot(ptrVel.x, ptrVel.y);
+      const movedFromAnchor = hypot(pointer.x - anchor.x, pointer.y - anchor.y);
+      idleSec += dt;
+
+      const wakeThreshold = max(
+        wakeSlop,
+        clipState.name === 'sleep' || clipState.name === 'lieDown' ? TUNE.wakePx : isRestClip(clipState.name) ? 3.5 : 2.5
+      );
+      const pointerMoved = movedFromAnchor > wakeThreshold;
+
+      if (shakeInfo.n && clockMs - lastStrokeMs > TUNE.quiet * 1000) shakeInfo = { n: 0, kind: null };
+      if (clockMs - lastStrokeMs > TUNE.quiet * 1000 && clockMs > hardCooldownUntil && !isSpinClip(clipState.name)) {
+        shakeArmed = true;
+        didSoftShake = false;
+      }
+      if (grabState) {
+        idleSec = 0;
+        if (clockMs > grabState.until) drop();
+      }
+
+      if (pendingShakeClip) {
+        const nextShake = pendingShakeClip;
+        pendingShakeClip = null;
+        if (!(nextShake === 'purr360' && clipState.name === 'spinFall')) {
+          activeSwat = null;
+          swatQueue = [];
+          dashSwatQueue = null;
+          autoTurn = null;
+          demoOrbit = null;
+          dash = null;
+          switchClip(nextShake, 0.1);
+          clipState.hx = holdBlend > 0 ? holdX : aimWorld.x;
+          clipState.hz = holdBlend > 0 ? holdZ : aimWorld.z;
+          clipState.len = toWorldX(shakeInfo.len || 40);
+          if (nextShake === 'purr360') {
+            shakeArmed = true;
+            clipState.far = 0;
+          }
+          didSoftShake = true;
+        }
+      }
+
+      if (dt > 0) {
+        rollState.rate += ((clockMs < rollState.demo ? 1800 : abs(rollState.d) / dt) - rollState.rate) * (1 - exp(-dt / 0.14));
+      }
+      rollState.d = 0;
+
+      const rollingNow = clockMs < rollState.until;
+      if (rollingNow && clipState.name !== 'roll' && clipState.name !== 'spinFall' && !activeSwat && !dashSwatQueue && !grabState) {
+        demoOrbit = null;
+        autoTurn = null;
+        pendingRestState = null;
+        switchClip('roll', 0.15);
+        clipState.v = 0;
+        clipState.sum = 0;
+        const rollAngle = ((65 * PI) / 180) * (sin(yaw) > 0 ? 1 : -1);
+        if (!dash && smoothedSpeed < TUNE.walkOn) autoTurn = { to: rollAngle, w: 260 / reach };
+      }
+
+      const cur = clipState;
+      const curDef = clips[cur.name];
+      const curDur = reducedMotion && isSpinClip(cur.name) ? 1.5 : curDef.duration;
+
+      if (cur.name === 'spinFall') {
+        cur.t += dt / curDur;
+        idleSec = 0;
+        anchor.x = pointer.x;
+        anchor.y = pointer.y;
+        if (cur.t >= 1) {
+          switchClip('idle', 0.12);
+          gait = 'idle';
+          idlePhase = 0;
+          hardCooldownUntil = clockMs + TUNE.cooldown * 1000;
+          shakeArmed = false;
+          if (hypot(toWorldX(pointer.x) - root.x, toWorldZ(pointer.y) - root.z) > reach + 30) triggerDash();
+        }
+      } else if (cur.name === 'purr360') {
+        cur.t += dt / curDur;
+        idleSec = 0;
+        anchor.x = pointer.x;
+        anchor.y = pointer.y;
+        cur.far = hypot(toWorldX(pointer.x) - cur.hx, toWorldZ(pointer.y) - cur.hz) > max(80, cur.len * 1.2) ? cur.far + dt : 0;
+        const escaped = cur.far > 0.14;
+        if (cur.t >= 1 || escaped) {
+          switchClip('idle', escaped ? 0.14 : 0.1);
+          gait = 'idle';
+          idlePhase = 0;
+          softCooldownUntil = clockMs + TUNE.cooldown * 1000;
+        }
+      } else if (cur.name === 'wake') {
+        const isFast = !cur.full;
+        cur.t += dt / (isFast ? TUNE.fastWake / facts.riseAt : curDef.duration);
+        if (cur.full && (movedFromAnchor > max(TUNE.runWakePx, wakeSlop) || (ptrSpeedPx > 260 && movedFromAnchor > wakeSlop + 8))) {
+          wakeFromRest(true);
+        }
+        if (isFast ? cur.t >= facts.riseAt : cur.t >= 1) {
+          switchClip('idle', isFast ? 0.18 : 0.05);
+          gait = 'idle';
+          idlePhase = 0;
+          idleSec = 0;
+          anchor.x = pointer.x;
+          anchor.y = pointer.y;
+          wakeSlop = 0;
+        }
+      } else if (isRestClip(cur.name)) {
+        cur.t += dt / curDef.duration;
+        if (pointerMoved || (loadingActive && !activeSwat)) {
+          wakeFromRest(movedFromAnchor > TUNE.runWakePx || ptrSpeedPx > 260 || loadingActive);
+        } else if (cur.name === 'lieDown' && cur.t >= 1) {
+          switchClip('sleep', 0.05);
+        } else if (cur.name === 'sit' && idleSec > TUNE.sleepAfter) {
+          switchClip('lieDown', 0.12, facts.sitAt);
+        }
+      } else if (cur.name === 'loading') {
+        cur.t += dt / curDef.duration;
+      } else if (cur.name === 'roll') {
+        const rCfg = TUNE.roll;
+        idleSec = 0;
+        const targetRate = rollingNow
+          ? rollState.dir * mix(rCfg.rate[0], rCfg.rate[1], ss(rCfg.px[0], rCfg.px[1], rollState.rate))
+          : (sign(cur.v) || 1) * max(abs(cur.v), rCfg.finish);
+        cur.v += (targetRate - cur.v) * (1 - exp(-dt / 0.07));
+        const prevRev = cur.t - rCfg.up;
+        cur.t += cur.v * dt;
+        cur.sum += abs(cur.v) * dt;
+        const nextRev = cur.t - rCfg.up;
+        const uprightCrossed = floor(prevRev) !== floor(nextRev) || reducedMotion;
+        if (!rollingNow && uprightCrossed && (cur.sum > 0.6 || reducedMotion)) {
+          cur.t = reducedMotion ? cur.t : rCfg.up;
+          switchClip('idle', 0.26);
+          gait = 'idle';
+          idlePhase = 0;
+          anchor.x = pointer.x;
+          anchor.y = pointer.y;
+          wakeSlop = 0;
+        }
+      }
+
+      if (pointerMoved && clipState.name !== 'wake') {
+        idleSec = 0;
+        anchor.x = pointer.x;
+        anchor.y = pointer.y;
+        wakeSlop = 0;
+        if (autoTurn && movedFromAnchor > 0) autoTurn = null;
+      }
+      if (activeSwat || dash || demoOrbit) idleSec = min(idleSec, 0.05);
+
+      const wantLoading = loadingActive || clockMs < loadingUntilMs;
+      const holdShakeCenter = !grabState && shakeInfo.n >= 2 && !isSpinClip(clipState.name) && !demoOrbit;
+      if (grabState) grabState.off += ((grabState.on ? grabState.dy : 0) - grabState.off) * (1 - exp(-dt / 0.06));
+
+      const ptrWX = toWorldX(pointer.x);
+      const ptrWZ = toWorldZ(pointer.y + (grabState ? grabState.off : 0));
+      let goalVel = { x: ptrVel.x / scale, z: ptrVel.y / (scale * SE) };
+      let goalPos = { x: ptrWX, z: ptrWZ };
+
+      if (holdShakeCenter) {
+        const sx = toWorldX(shakeInfo.x), sz = toWorldZ(shakeInfo.y);
+        if (holdBlend < 0.02) { holdX = sx; holdZ = sz; }
+        holdX += (sx - holdX) * (1 - exp(-dt / 0.1));
+        holdZ += (sz - holdZ) * (1 - exp(-dt / 0.1));
+        if (hypot(ptrWX - holdX, ptrWZ - holdZ) > toWorldX(shakeInfo.len) * 1.25 + 40) {
+          shakeInfo = { n: 0, kind: null };
+        }
+      }
+
+      holdBlend += ((holdShakeCenter ? 1 : 0) - holdBlend) * (1 - exp(-dt / 0.05));
+      if (holdBlend < 0.003) holdBlend = 0;
+      if (holdBlend) {
+        goalPos.x = mix(goalPos.x, holdX, holdBlend);
+        goalPos.z = mix(goalPos.z, holdZ, holdBlend);
+        goalVel.x *= 1 - holdBlend;
+        goalVel.z *= 1 - holdBlend;
+      }
+      if (clipState.name === 'purr360') {
+        goalPos.x = clipState.hx;
+        goalPos.z = clipState.hz;
+        goalVel.x = goalVel.z = 0;
+      }
+
+      if (demoOrbit) {
+        demoOrbit.t += dt;
+        const u = min(1, demoOrbit.t / demoOrbit.dur);
+        const ang = (u - (sin(TAU * u) / TAU) * 0.35) * TAU;
+        const o = demoOrbit;
+        const cx = o.x + o.s * o.r * cos(o.yaw);
+        const cz = o.z - o.s * o.r * sin(o.yaw);
+        const a0 = o.yaw - (o.s * PI) / 2;
+        const aCur = a0 + o.s * ang;
+        const orbPt = { x: cx + o.r * sin(aCur), z: cz + o.r * cos(aCur) };
+        goalVel = { x: (orbPt.x - aimWorld.x) / dt, z: (orbPt.z - aimWorld.z) / dt };
+        goalPos = orbPt;
+        if (u >= 1) demoOrbit = null;
+      }
+
+      if (pendingRestState && (pointerMoved || clipState.name !== 'idle')) pendingRestState = null;
+      if (pendingRestState && !autoTurn && hypot(ptrWX - root.x - reach * sin(yaw), ptrWZ - root.z - reach * cos(yaw)) < 6) {
+        const frontYaw = bestFrontFacingYaw();
+        if (abs(wrap(frontYaw - yaw)) > 0.05) autoTurn = { to: frontYaw, w: 150 / reach };
+        else enterRestClip(pendingRestState);
+      }
+
+      const quietlyStanding = clipState.name === 'idle' && !grabState && !activeSwat && !dash && !holdBlend && gait === 'idle' && !pendingRestState;
+      if (quietlyStanding && !autoTurn && !isSpinClip(clipState.name) && idleSec > (wantLoading ? 0.2 : TUNE.faceAfter)) {
+        const frontYaw = bestFrontFacingYaw();
+        if (abs(wrap(frontYaw - yaw)) > 0.25) autoTurn = { to: frontYaw, w: 95 / reach };
+      }
+      if (quietlyStanding && !autoTurn && meowOverlay && meowOverlay.t < 0.5 && cos(yaw) < 0.45) {
+        autoTurn = { to: bestFrontFacingYaw(), w: 330 / reach };
+      }
+      if (autoTurn && (abs(wrap(autoTurn.to - yaw)) < 0.03 || activeSwat)) autoTurn = null;
+
+      if (clipState.name === 'spinFall' && clipState.t > 0.05 && clipState.t < 0.4) {
+        yaw = wrap(yaw + wrap(DEFAULT_HEADING - yaw) * min(1, dt / (0.4 - clipState.t) / clips.spinFall.duration));
+        desiredYaw = yaw;
+      }
+
+      // Sub-stepped locomotion <= 6 ms
+      if (clipState.name !== 'spinFall' && !isRestClip(clipState.name) && !(clipState.name === 'wake' && clipState.full)) {
+        const steps = max(1, Math.ceil(dt / 0.006));
+        const subDt = dt / steps;
+        let avgVx = 0, avgVz = 0;
+        for (let s = 1; s <= steps; s++) {
+          stepLocomotion(subDt, { x: mix(aimWorld.x, goalPos.x, s / steps), z: mix(aimWorld.z, goalPos.z, s / steps) }, goalVel);
+          avgVx += vel.x / steps;
+          avgVz += vel.z / steps;
+        }
+        vel.x = avgVx;
+        vel.z = avgVz;
+      } else {
+        vel.x = vel.z = 0;
+        yawVel *= exp(-dt / 0.05);
+      }
+
+      aimWorld = goalPos;
+      const cy = cos(yaw), sy = sin(yaw);
+      const tiltScale = hypot(sy, cy * 0.72);
+      const fwdSpd = vel.x * sy + vel.z * cy;
+      const totSpd = hypot(vel.x, vel.z);
+      smoothedSpeed += (hypot(fwdSpd, 0.45 * (vel.x * cy - vel.z * sy)) - smoothedSpeed) * (1 - exp(-dt / 0.045));
+
+      if (dashSwatQueue) {
+        const rem = hypot(ptrWX - root.x, ptrWZ - root.z) - reach;
+        const eta = dash ? rem / max(dash.v, 1) : 0;
+        if (!dash || eta < 0.07) {
+          const pending = dashSwatQueue;
+          dashSwatQueue = null;
+          for (const side of pending) enqueueSwat(side);
+        }
+      }
+
+      // Gait hysteresis: idle <-> walk <-> run
+      const screenSpeed = smoothedSpeed * tiltScale;
+      if (clipState.name === 'idle') {
+        const prevGait = gait;
+        if (grabState && gait === 'run') gait = 'walk';
+        stopTimer = screenSpeed < TUNE.walkOff ? stopTimer + dt : 0;
+
+        if (reducedMotion) {
+          gait = screenSpeed > TUNE.walkOn ? 'walk' : stopTimer > 0.05 ? 'idle' : gait;
+        } else if (gait === 'run') {
+          if (screenSpeed < TUNE.runOff) gait = screenSpeed < TUNE.walkOn ? 'idle' : 'walk';
+        } else if (screenSpeed > TUNE.runOn && !grabState && (runWarmup += dt) > 0.07 * (1 - ss(190, 290, screenSpeed))) {
+          gait = 'run';
+        } else if (gait === 'walk') {
+          if (stopTimer > 0.05) gait = 'idle';
+        } else if (screenSpeed > TUNE.walkOn && !autoTurn) {
+          gait = 'walk';
+        }
+        if (screenSpeed <= TUNE.runOn) runWarmup = 0;
+
+        if (gait !== prevGait) {
+          if (gait === 'idle') {
+            idlePhase = 0;
+            startBlend(0.17);
+          } else {
+            gaitPhase = matchGaitPhase(gait);
+            startBlend(prevGait === 'idle' ? 0.13 : 0.11);
+          }
+        }
+        if (gait === 'idle') idlePhase += dt / clips.idle.duration;
+      }
+
+      let strideStretch = 1;
+      airFactor = 0;
+      let targetRunBounce = 0;
+      if (clipState.name === 'idle' && gait !== 'idle') {
+        const gInfo = facts.gait[gait];
+        const baseRate = gait === 'walk' ? TUNE.walkRate : TUNE.runRate;
+        const maxStretch = mix(TUNE.stretch[0], TUNE.stretch[1], cy ** 4);
+        strideStretch = clamp(smoothedSpeed / (gInfo.stride * TUNE.ease[gait]), 1, maxStretch);
+        let rate = (abs(fwdSpd) > 0.4 * totSpd ? fwdSpd : 0) / (gInfo.stride * strideStretch);
+        const capRate = baseRate * 1.02;
+        airFactor = gait === 'run' || reducedMotion ? ss(1, 1.25, abs(rate) / capRate) : 0;
+        if (gait === 'run' && airFactor > 0) {
+          const over = clamp(abs(rate) / capRate, 1, 4);
+          const airU = gInfo.airAt(gaitPhase);
+          rate = sign(rate) * (airU >= 0 ? mix(capRate, 2.7, ss(1, 2, over)) : capRate * mix(1, 1.45, ss(1, 2, over)));
+          targetRunBounce = airU >= 0 ? sin(PI * airU) * 9 * ss(1, 2.4, over) : 0;
+        } else {
+          rate = clamp(rate, -capRate, capRate);
+        }
+        if (gait === 'run' && abs(rate) < 1.6) rate = rate < -0.3 ? rate : 1.6;
+        gaitPhase = frac(gaitPhase + rate * dt);
+      }
+      runBounceY += (targetRunBounce - runBounceY) * (1 - exp(-dt / 0.03));
+
+      // Auto enter loading / sit
+      if (
+        clipState.name === 'idle' &&
+        !activeSwat &&
+        !dashSwatQueue &&
+        !dash &&
+        !demoOrbit &&
+        !autoTurn &&
+        !holdBlend &&
+        gait === 'idle' &&
+        !pendingRestState &&
+        (quietlyStanding || reducedMotion)
+      ) {
+        if (wantLoading) {
+          if (idleSec > 0.22) switchClip('loading', 0.3);
+        } else if (idleSec > TUNE.sitAfter) {
+          switchClip('sit', 0.34);
+        }
+      }
+
+      if (clipState.name === 'loading') {
+        if (pointerMoved) {
+          switchClip('idle', 0.16);
+          gait = 'idle';
+          idlePhase = 0;
+        } else if (!wantLoading) {
+          const u = clipState.t;
+          switchClip('sit', 0.2, u % 1);
+          idleSec = max(idleSec, TUNE.sitAfter);
+        }
+      }
+
+      // Sample base pose
+      let pose;
+      const curName = clipState.name;
+      if (curName === 'idle') {
+        if (gait === 'idle') pose = clips.idle.pose(reducedMotion ? 0 : frac(idlePhase));
+        else if (reducedMotion && airFactor > 0) pose = clips.idle.pose(0);
+        else {
+          pose = clips[gait].pose(gaitPhase);
+          if (strideStretch > 1) {
+            for (const leg of ALL_LEGS) {
+              const midZ = facts.gait[gait].mid[leg];
+              pose[leg].z = midZ + (pose[leg].z - midZ) * strideStretch;
+            }
+          }
+        }
+      } else if (reducedMotion && curName === 'roll') {
+        pose = clips.roll.pose(0.86);
+      } else if (reducedMotion && isSpinClip(curName)) {
+        pose = clips[curName].pose(curName === 'spinFall' ? 0.74 : 0.5);
+        if (curName === 'purr360') pose.root.yaw = 0;
+      } else {
+        pose = clips[curName].pose(clips[curName].loop ? frac(clipState.t) : min(1, clipState.t), yaw);
+      }
+
+      // Overlays: Swat, Grab/Stretch, Meow
+      if (activeSwat) applySwatOverlay(pose, dt);
+
+      if (grabState) {
+        const inRange = !dash && hypot(ptrWX - root.x, ptrWZ - root.z) < reach + 34;
+        grabState.t += dt;
+        grabState.g += ((grabState.on && inRange && curName === 'idle' ? 1 : 0) - grabState.g) * (1 - exp(-dt / 0.075));
+        if (curName === 'spinFall' || (!grabState.on && grabState.g < 0.01)) {
+          grabState = null;
+        } else {
+          const stPose = getClips().stretchAt(reducedMotion ? 0 : frac(grabState.t / clips.stretch.duration), grabState.h);
+          const g = grabState.g;
+          for (const [part, w] of [['pelvis', 0.85], ['chest', 0.9], ['head', 0.9], ['earL', 1], ['earR', 1], ['tail', 0.9]]) {
+            for (const k in pose[part]) pose[part][k] = mix(pose[part][k], stPose[part][k], g * w);
+          }
+          for (const bl of ['legBL', 'legBR']) pose[bl].z += -5 * g;
+          for (const fl of ['legFL', 'legFR']) {
+            for (const k in pose[fl]) pose[fl][k] = mix(pose[fl][k], stPose[fl][k], g);
+          }
+        }
+      }
+
+      if (meowOverlay) {
+        meowOverlay.t += dt / clips.meow.duration;
+        meowOverlay.clock += dt;
+        meowOverlay.loud += (meowOverlay.to - meowOverlay.loud) * (1 - exp(-dt / 0.05));
+        idleSec = min(idleSec, 0.1);
+        if (meowOverlay.t >= 1 || curName === 'spinFall') {
+          meowOverlay = null;
+        } else {
+          getClips().scream(pose, getClips().meowAt(meowOverlay.t), meowOverlay.loud, reducedMotion ? 0 : meowOverlay.clock);
+        }
+      }
+
+      const activeReachLegs = activeSwat ? PAW_LEGS[activeSwat.side] : grabState && grabState.g > 0.02 ? PAW_LEGS.both : [];
+
+      // Quintic Hermite pose transition blend
+      packPose(pose, curPacked);
+      if (activeBlend) {
+        if (activeBlend.fresh) {
+          activeBlend.fresh = false;
+          for (let i = 0; i < N_CHANNELS; i++) {
+            let diff = prevPacked[i] - curPacked[i];
+            let v = prevPacked[i] - prevPrevPacked[i];
+            if (POSE_CHANNELS[i][2]) {
+              diff = wrap(diff);
+              v = wrap(v);
+            }
+            v /= lastDt;
+            const vCap = (3 * abs(diff)) / activeBlend.dur;
+            blendDiff[i] = diff;
+            blendVel[i] = v * diff > 0 ? sign(v) * min(abs(v), vCap * 0.5) : sign(v) * min(abs(v), vCap);
+          }
+        }
+        activeBlend.t += dt;
+        const bodyD = quinticDecay(activeBlend.dur, activeBlend.t);
+        const tailD = quinticDecay(activeBlend.dur * 1.6, activeBlend.t);
+        for (let i = 0; i < N_CHANNELS; i++) {
+          const d = POSE_CHANNELS[i][0] === 'tail' ? tailD : bodyD;
+          curPacked[i] += blendDiff[i] * d[0] + blendVel[i] * d[1];
+        }
+        for (let i = 0; i < N_CHANNELS; i++) {
+          pose[POSE_CHANNELS[i][0]][POSE_CHANNELS[i][1]] = curPacked[i];
+        }
+        clamp01Keys(pose.fx, ['zzz', 'hearts', 'stars', 'impactL', 'impactR', 'purr', 'meow', 'loud']);
+        clamp01Keys(pose.eyes, ['open', 'happy', 'dizzy']);
+        for (const leg of ALL_LEGS) {
+          pose[leg].curl = clamp(pose[leg].curl, 0, 1);
+          if (!pose.root.roll) pose[leg].y = max(pose[leg].y, 0);
+        }
+        if (activeBlend.t >= activeBlend.dur * 1.6) activeBlend = null;
+      }
+      prevPrevPacked.set(prevPacked);
+      prevPacked.set(curPacked);
+      lastDt = dt;
+
+      // FX & Spinner clocks
+      fxClock = { sleep: 1, spinFall: 1, purr360: 1 }[curName] ? pose.fx.phase : frac(fxClock + dt * 0.35);
+      pose.fx.phase = fxClock;
+      if (curName === 'spinFall') dizzyEyePhase = pose.eyes.phase;
+      else pose.eyes.phase = dizzyEyePhase;
+
+      spinnerAlpha += ((wantLoading ? 1 : 0) - spinnerAlpha) * (1 - exp(-dt / 0.06));
+      if (spinnerAlpha < 0.004) {
+        spinnerAlpha = 0;
+        spinnerPhase = 0;
+      } else {
+        spinnerPhase += dt * facts.spin;
+      }
+      pose.spinner.alpha = min(1, spinnerAlpha * 1.02);
+      pose.spinner.phase = frac(facts.spin0 + spinnerPhase);
+
+      // Secondary inertia & Foot planting
+      applySecondaryInertia(pose, dt, goalVel, ptrWX, ptrWZ);
+      wakeHop = max(0, wakeHop - dt / 0.3);
+      const turnHop = reducedMotion ? 0 : 4.5 * ss(9, 15, abs(yawVel)) * (curName === 'idle' ? 1 : 0);
+      const airborneLift = reducedMotion ? 0 : runBounceY + 11 * sin(PI * wakeHop) + turnHop;
+      if (airborneLift > 0) {
+        pose.root.y += airborneLift;
+        pose.shadow.scale *= 1 - 0.012 * airborneLift;
+        pose.shadow.alpha *= 1 - 0.015 * airborneLift;
+      }
+      applyFootPlanting(pose, dt, curName, activeReachLegs, airborneLift);
+      pose.root.yaw += yaw;
+
+      const nextReported =
+        curName === 'spinFall' ? curName :
+        activeSwat ? PAW_CLIPS[activeSwat.side] :
+        grabState && grabState.on ? 'stretch' :
+        meowOverlay ? 'meow' :
+        curName === 'purr360' || curName === 'roll' ? curName :
+        wantLoading ? 'loading' :
+        curName === 'idle' ? (autoTurn ? 'walk' : gait) :
+        curName;
+
+      lastSnapshot = {
+        pose,
+        x: toScreenX(root.x),
+        y: toScreenY(root.z),
+        scale,
+        state: nextReported,
+        hotspot: { x: pointer.x, y: pointer.y },
+        grip: grabState && grabState.g > 0.02 ? { x: toScreenX(grabState.x), y: toScreenY(grabState.z), g: grabState.g, on: grabState.on } : null,
+        away: hypot(toScreenX(root.x + reach * sin(yaw)) - pointer.x, toScreenY(root.z + reach * cos(yaw)) - pointer.y),
+      };
+
+      if (nextReported !== reportedState) {
+        const prev = reportedState;
+        reportedState = nextReported;
+        emit('state', { state: nextReported, prev });
+      }
+      if (activeSwat && activeSwat.now) {
+        activeSwat.now = false;
+        emit('hit', { side: activeSwat.side, x: pointer.x, y: pointer.y });
+      }
+      return lastSnapshot;
+    }
+
+    function attach(targetWin, attachOpts) {
+      const win = targetWin || global;
+      const doc = win.document || win.ownerDocument || win;
+      const cleanups = [];
+      const cfg = Object.assign({ touchLift: TUNE.touchLift }, attachOpts);
+      const listen = (el, ev, fn, o) => {
+        el.addEventListener(ev, fn, o);
+        cleanups.push(() => el.removeEventListener(ev, fn, o));
+      };
+      const stamp = (e) => (e.timeStamp > 0 ? e.timeStamp : performance.now());
+      const touches = new Map();
+      let primaryTouch = null;
+      let multiGesture = null;
+      let longPressTimer = 0;
+      let lastRightMs = -1e9;
+
+      const rightSwat = (x, y, t) => {
+        if (t - lastRightMs < 60) return;
+        lastRightMs = t;
+        press('right', x, y, t);
+      };
+      const eachCoalesced = (e, fn) => {
+        const list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+        if (list && list.length) for (const item of list) fn(item);
+        else fn(e);
+      };
+
+      listen(
+        win,
+        'pointermove',
+        (e) => {
+          if (e.pointerType !== 'touch') {
+            eachCoalesced(e, (ev) => pointerMove(ev.clientX, ev.clientY, stamp(ev)));
+            return;
+          }
+          const rec = touches.get(e.pointerId);
+          if (!rec) return;
+          if (multiGesture) {
+            const dx = rec.x - e.clientX;
+            const dy = rec.y - e.clientY;
+            rec.x = e.clientX;
+            rec.y = e.clientY;
+            if (!multiGesture.moved && hypot(rec.x - rec.x0, rec.y - rec.y0) > TUNE.slop) multiGesture.moved = true;
+            if (multiGesture.moved) scroll(dx, dy, stamp(e));
+            return;
+          }
+          if (rec === primaryTouch) {
+            rec.x = e.clientX;
+            rec.y = e.clientY;
+            if (!rec.drag && hypot(rec.x - rec.x0, rec.y - rec.y0) > TUNE.slop) {
+              rec.drag = true;
+              clearTimeout(longPressTimer);
+            }
+            if (rec.drag) eachCoalesced(e, (ev) => pointerMove(ev.clientX, ev.clientY - cfg.touchLift, stamp(ev)));
+          }
+        },
+        { passive: true }
+      );
+
+      listen(win, 'pointerdown', (e) => {
+        if (e.pointerType !== 'touch') {
+          if (e.button === 2 || (e.button === 0 && e.ctrlKey)) rightSwat(e.clientX, e.clientY, stamp(e));
+          else if (e.button === 1) press('both', e.clientX, e.clientY, stamp(e));
+          else if (e.button === 0) press('left', e.clientX, e.clientY, stamp(e));
+          return;
+        }
+        const rec = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: stamp(e), drag: false, done: false };
+        touches.set(e.pointerId, rec);
+        clearTimeout(longPressTimer);
+        if (touches.size === 1) {
+          primaryTouch = rec;
+          longPressTimer = setTimeout(() => {
+            if (primaryTouch !== rec || rec.drag) return;
+            pointerMove(rec.x, rec.y - cfg.touchLift, performance.now());
+            longPressTimer = setTimeout(() => {
+              if (primaryTouch === rec && !rec.drag && !rec.done) {
+                rec.done = true;
+                rightSwat(rec.x, rec.y - cfg.touchLift, performance.now());
+              }
+            }, TUNE.longPressMs - 160);
+          }, 160);
+        } else if (touches.size === 2 && primaryTouch && !primaryTouch.drag && !primaryTouch.done && rec.t - primaryTouch.t < 300) {
+          primaryTouch.done = rec.done = true;
+          multiGesture = { x: primaryTouch.x, y: primaryTouch.y, moved: false };
+        } else if (touches.size === 3 && multiGesture && !multiGesture.moved) {
+          multiGesture.three = true;
+        }
+      });
+
+      listen(doc, 'keydown', (e) => {
+        const m = /Volume(Up|Down|Mute)$/.exec(e.key || '') || /Volume(Up|Down|Mute)$/.exec(e.code || '');
+        if (m) meow(m[1] === 'Up' ? 1 : 0);
+      });
+
+      listen(win, 'mousedown', (e) => {
+        if (e.button === 1) e.preventDefault();
+      });
+
+      listen(win, 'pointerup', (e) => {
+        const rec = touches.get(e.pointerId);
+        if (!rec) return;
+        touches.delete(e.pointerId);
+        if (multiGesture) {
+          if (!multiGesture.moved) {
+            multiGesture.moved = true;
+            if (multiGesture.three) press('both', multiGesture.x, multiGesture.y, stamp(e));
+            else rightSwat(multiGesture.x, multiGesture.y, stamp(e));
+          }
+          if (!touches.size) multiGesture = primaryTouch = null;
+          return;
+        }
+        if (rec === primaryTouch) {
+          clearTimeout(longPressTimer);
+          primaryTouch = null;
+          if (!rec.drag && !rec.done && stamp(e) - rec.t < TUNE.longPressMs) {
+            press('left', rec.x, rec.y, stamp(e));
+          }
+        }
+      });
+
+      listen(win, 'pointercancel', (e) => {
+        if (touches.delete(e.pointerId)) {
+          clearTimeout(longPressTimer);
+          primaryTouch = multiGesture = null;
+        }
+        pointerLeave();
+      });
+
+      listen(
+        win,
+        'wheel',
+        (e) => {
+          if (e.ctrlKey) return;
+          const mult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1;
+          scroll(e.deltaX * mult, e.deltaY * mult, stamp(e));
+        },
+        { passive: true }
+      );
+
+      return () => {
+        clearTimeout(longPressTimer);
+        cleanups.forEach((fn) => fn());
+      };
+    }
+
+    packPose(clips.idle.pose(0), prevPacked);
+    prevPrevPacked.set(prevPacked);
+
+    return {
+      pointerMove,
+      press,
+      scroll,
+      meow,
+      grab,
+      drop,
+      trigger,
+      update,
+      pointerLeave,
+      setLoading(v) {
+        loadingActive = !!v;
+        if (!v) loadingUntilMs = 0;
+      },
+      setBounds(w, h) {
+        boundW = w > 0 ? w : Infinity;
+        boundH = h > 0 ? h : Infinity;
+        const cx = clamp(pointer.x, 0, boundW);
+        const cy = clamp(pointer.y, 0, boundH);
+        if (cx !== pointer.x || cy !== pointer.y) {
+          pointer.x = cx;
+          pointer.y = cy;
+          pointer.hist.length = 0;
+          shaker.reset();
+          triggerDash();
+        }
+      },
+      setScale(nextScale) {
+        if (!(nextScale > 0) || nextScale === scale) return;
+        const oldWX = toWorldX(pointer.x), oldWZ = toWorldZ(pointer.y);
+        scale = nextScale;
+        const dx = toWorldX(pointer.x) - oldWX;
+        const dz = toWorldZ(pointer.y) - oldWZ;
+        root.x += dx; root.z += dz;
+        aimWorld.x += dx; aimWorld.z += dz;
+        holdX += dx; holdZ += dz;
+        if (clipState.hx != null) { clipState.hx += dx; clipState.hz += dz; }
+        if (grabState) { grabState.x += dx; grabState.z += dz; }
+        if (demoOrbit) { demoOrbit.x += dx; demoOrbit.z += dz; }
+        if (activeSwat && activeSwat.hx != null) { activeSwat.hx += dx; activeSwat.hz += dz; }
+        for (const k in feet) {
+          const f = feet[k];
+          f.x += dx; f.z += dz;
+          if (f.step) {
+            f.step.x += dx; f.step.z += dz;
+            if (f.step.tx != null) { f.step.tx += dx; f.step.tz += dz; }
+          }
+        }
+      },
+      setReducedMotion(rm) {
+        if (reducedMotion !== !!rm) {
+          reducedMotion = !!rm;
+          startBlend(0.15);
+        }
+      },
+      on(ev, fn) {
+        if (!listeners[ev]) return () => {};
+        listeners[ev].add(fn);
+        return () => listeners[ev].delete(fn);
+      },
+      attach,
+      get state() {
+        return reportedState;
+      },
+      _: {
+        TUNE,
+        facts,
+        get feet() { return feet; },
+        get root() { return root; },
+        get yaw() { return yaw; },
+        get gait() { return gait; },
+        get speed() { return smoothedSpeed; },
+      },
+    };
+  }
+
+  // =========================================================================
+  // 4. Flat-Illustrated 3D-Rotated YarnBall with 15-Node Trailing Thread
+  // =========================================================================
+  function createYarnBall() {
+    const ball = {
+      x: 0,
+      z: 0,
+      y: 0,
+      vx: 0,
+      vz: 0,
+      vy: 0,
+      r: 20,
+      tail: [],
+      m: [0.8, 0.36, 0.48, -0.6, 0.48, 0.64, 0, -0.8, 0.6],
+    };
+    const box = { x0: 0, x1: 1, z0: 0, z1: 1 };
+    let initialized = false;
+
+    // Precompute 3D great-circle yarn strand ribs on cube-sphere patches
+    const strands = [];
+    for (let axis = 0; axis < 3; axis++) {
+      for (const signVal of [1, -1]) {
+        for (let row = -2; row <= 2; row++) {
+          const perp = (axis + 1) % 3;
+          const off = row * 0.27;
+          const rad = Math.sqrt(1 - off * off);
+          const pts = [];
+          for (let k = -9; k <= 9; k++) {
+            const ang = (k / 9) * 0.86;
+            const p = [0, 0, 0];
+            p[perp] = off;
+            p[axis] = signVal * rad * Math.cos(ang);
+            p[3 - axis - perp] = rad * Math.sin(ang);
+            if (Math.abs(p[axis]) >= Math.max(Math.abs(p[perp]), Math.abs(p[3 - axis - perp])) - 0.03) {
+              pts.push(p);
+            }
+          }
+          if (pts.length > 1) strands.push(pts);
+        }
+      }
+    }
+
+    function setBounds(left, width, topY, botY, scale = 1, reset = false) {
+      ball.r = 17 * scale;
+      if (reset) {
+        initialized = false;
+        ball.tail = [];
+        ball.vx = ball.vz = ball.vy = ball.y = 0;
+      }
+      const pad = ball.r + 8;
+      box.x0 = left + pad;
+      box.x1 = left + width - pad - ball.r * 0.4;
+      box.z0 = (topY + pad * 1.2) / SE;
+      box.z1 = (botY - ball.r * 0.6) / SE;
+
+      if (!initialized) {
+        initialized = true;
+        ball.x = left + width * (width < 560 ? 0.8 : 0.74);
+        ball.z = (topY + (botY - topY) * (width < 560 ? 0.88 : 0.78)) / SE;
+        for (let i = 0; i < 15; i++) {
+          ball.tail.push({
+            x: ball.x + ball.r * 0.2 + i * ball.r * 0.2,
+            z: ball.z + ball.r * 0.5 + Math.sin(i * 0.62) * ball.r * 0.42,
+          });
+        }
+      }
+      ball.x = clamp(ball.x, box.x0, box.x1);
+      ball.z = clamp(ball.z, box.z0, box.z1);
+    }
+
+    function rollMatrix(dx, dz) {
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1e-4) return;
+      const ang = dist / ball.r;
+      const ax = dz / dist, az = -dx / dist;
+      const c = Math.cos(ang), s = Math.sin(ang), k = 1 - c;
+      const rot = [
+        k * ax * ax + c, -s * az, k * ax * az,
+        s * az, c, -s * ax,
+        k * ax * az, s * ax, k * az * az + c,
+      ];
+      const m = ball.m;
+      const next = [];
+      for (let r = 0; r < 3; r++) {
+        for (let col = 0; col < 3; col++) {
+          next.push(rot[r * 3] * m[col] + rot[r * 3 + 1] * m[3 + col] + rot[r * 3 + 2] * m[6 + col]);
+        }
+      }
+      ball.m = next;
+    }
+
+    function push(vx, vz, vy) {
+      ball.vx += vx;
+      ball.vz += vz;
+      ball.vy = Math.max(ball.vy, vy || 0);
+      const spd = Math.hypot(ball.vx, ball.vz);
+      if (spd > 1500) {
+        ball.vx *= 1500 / spd;
+        ball.vz *= 1500 / spd;
+      }
+    }
+
+    function carry(wx, wz, dt) {
+      const dx = wx - ball.x, dz = wz - ball.z;
+      const k = 1 - Math.exp(-dt / 0.06);
+      const invDt = 1 / Math.max(dt, 0.004);
+      ball.x = wx;
+      ball.z = wz;
+      ball.y = ball.vy = 0;
+      rollMatrix(dx, dz);
+      ball.vx += (dx * invDt - ball.vx) * k;
+      ball.vz += (dz * invDt - ball.vz) * k;
+    }
+
+    function step(dt, held) {
+      const spd = held ? 0 : Math.hypot(ball.vx, ball.vz);
+      const pullIn = 1 - Math.exp(-dt / 0.09);
+      if (!held) {
+        for (const [axis, lo, hi] of [['x', box.x0, box.x1], ['z', box.z0, box.z1]]) {
+          const out = ball[axis] < lo ? lo - ball[axis] : ball[axis] > hi ? hi - ball[axis] : 0;
+          if (out) {
+            ball[axis] += Math.abs(out) < 0.5 ? out : out * pullIn;
+            ball['v' + axis] = 0;
+          }
+        }
+      }
+
+      if (spd > 0) {
+        const damped = Math.max(0, spd * Math.exp(-1.05 * dt) - 46 * dt);
+        const ratio = damped / spd;
+        ball.vx *= ratio;
+        ball.vz *= ratio;
+        const dx = ball.vx * dt, dz = ball.vz * dt;
+        ball.x += dx;
+        ball.z += dz;
+        rollMatrix(dx, dz);
+        if (ball.x < box.x0 && ball.vx < 0) { ball.x = box.x0; ball.vx = Math.abs(ball.vx) * 0.72; }
+        if (ball.x > box.x1 && ball.vx > 0) { ball.x = box.x1; ball.vx = -Math.abs(ball.vx) * 0.72; }
+        if (ball.z < box.z0 && ball.vz < 0) { ball.z = box.z0; ball.vz = Math.abs(ball.vz) * 0.72; }
+        if (ball.z > box.z1 && ball.vz > 0) { ball.z = box.z1; ball.vz = -Math.abs(ball.vz) * 0.72; }
+      }
+
+      if (ball.y > 0 || ball.vy > 0) {
+        ball.vy -= 1500 * dt;
+        ball.y += ball.vy * dt;
+        if (ball.y <= 0) {
+          ball.y = 0;
+          ball.vy = ball.vy < -90 ? -ball.vy * 0.42 : 0;
+        }
+      }
+
+      // 15-node trailing yarn thread
+      let px = ball.x, pz = ball.z, segLen = ball.r * 0.55;
+      for (let i = 0; i < ball.tail.length; i++) {
+        const node = ball.tail[i];
+        const dx = node.x - px, dz = node.z - pz;
+        const d = Math.hypot(dx, dz) || 1;
+        if (d > segLen) {
+          const ux = dx / d, uz = dz / d;
+          const curl = Math.min(d - segLen, segLen) * 0.5 * Math.sin(i * 0.75);
+          node.x = px + ux * segLen - uz * curl;
+          node.z = pz + uz * segLen + ux * curl;
+        }
+        px = node.x;
+        pz = node.z;
+        segLen = ball.r * 0.24;
+      }
+    }
+
+    function traceThread(ctx, pts) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
+    }
+
+    function center() {
+      return { x: ball.x, y: ball.z * SE - (ball.y + ball.r) * CE };
+    }
+
+    function draw(ctx) {
+      const r = ball.r;
+      const c = center();
+      ctx.save();
+      ctx.lineCap = ctx.lineJoin = 'round';
+
+      // Soft layered contact shadow
+      const sx = ball.x + r * 0.5 + ball.y * 0.34;
+      const sy = ball.z * SE + r * 0.1 + ball.y * 0.08;
+      ctx.fillStyle = 'rgba(0,0,0,0.03)';
+      for (let i = 0; i < 6; i++) {
+        const sr = r * (1.22 - i * 0.12);
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, sr, sr * SE, 0, 0, TAU);
+        ctx.fill();
+      }
+
+      const threadPts = [{ x: ball.x, y: ball.z * SE - 2 }].concat(
+        ball.tail.map((n) => ({ x: n.x, y: n.z * SE - 1.5 }))
+      );
+
+      // White sticker outline for thread + ball
+      traceThread(ctx, threadPts);
+      ctx.strokeStyle = '#F6F6F3';
+      ctx.lineWidth = r * 0.135 + 5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r + 3.4, 0, TAU);
+      ctx.fillStyle = '#F6F6F3';
+      ctx.fill();
+
+      // Golden thread + ball body
+      traceThread(ctx, threadPts);
+      ctx.strokeStyle = '#E9B53A';
+      ctx.lineWidth = r * 0.135;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, TAU);
+      ctx.fillStyle = '#E9B53A';
+      ctx.fill();
+      ctx.clip();
+
+      // 3D-rotated yarn ribs
+      ctx.strokeStyle = '#B98717';
+      ctx.lineWidth = Math.max(1.3, r * 0.085);
+      ctx.beginPath();
+      const m = ball.m;
+      for (const strand of strands) {
+        let pen = false;
+        for (const p of strand) {
+          const rx = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
+          const ry = m[3] * p[0] + m[4] * p[1] + m[5] * p[2];
+          const rz = m[6] * p[0] + m[7] * p[1] + m[8] * p[2];
+          if (rz * CE + ry * SE < 0) {
+            pen = false;
+            continue;
+          }
+          const px = c.x + rx * r;
+          const py = c.y + (rz * SE - ry * CE) * r;
+          if (pen) ctx.lineTo(px, py);
+          else ctx.moveTo(px, py);
+          pen = true;
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function hitTest(clientX, clientY, mode) {
+      const c = center();
+      const d = Math.hypot(clientX - c.x, clientY - c.y);
+      if (mode === 'aim') return d < ball.r + 34;
+      if (Math.hypot(ball.vx, ball.vz) > 25 && d < ball.r + 130) return true;
+      return d < ball.r + (mode === 'mouse' ? 14 : 20) || ball.tail.some((n) => Math.hypot(clientX - n.x, clientY - n.z * SE) < 12);
+    }
+
+    return {
+      b: ball,
+      box,
+      bounds: setBounds,
+      push,
+      step,
+      carry,
+      center,
+      draw,
+      hitTest,
+    };
+  }
+
+  global.CatController = {
+    create: createController,
+    Shake: ShakeDetector,
+    TUNE,
+  };
+
+  global.YarnBall = {
+    create: createYarnBall,
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : window);

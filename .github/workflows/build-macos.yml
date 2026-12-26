@@ -1,0 +1,45 @@
+name: Build macOS CatCursor
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build universal CatCursor.app and CatCursor.dmg
+        run: bash scripts/build-dmg.sh
+
+      - name: Upload CatCursor.dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: CatCursor-macOS-DMG
+          path: dist/CatCursor.dmg
+
+      - name: Upload CatCursor.app.zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: CatCursor-macOS-App
+          path: dist/CatCursor.app.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          NOTES=$'Универсальная сборка для macOS (Apple Silicon + Intel).\n\n### Установка:\n1. Скачайте **CatCursor.dmg** и перетащите **CatCursor** в **Applications (Программы)**.\n2. Первый запуск: нажмите по **CatCursor** в Программах **правой кнопкой → Открыть → Открыть** (или выполните в Терминале: `xattr -cr /Applications/CatCursor.app`).\n3. Выдайте доступ в *Системные настройки → Конфиденциальность и безопасность → Универсальный доступ (Accessibility)*.'
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/CatCursor.dmg dist/CatCursor.app.zip --clobber
+          else
+            gh release create "$TAG" dist/CatCursor.dmg dist/CatCursor.app.zip \
+              --title "CatCursor for macOS ($TAG)" \
+              --notes "$NOTES"
+          fi
