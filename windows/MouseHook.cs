@@ -85,8 +85,8 @@ public sealed class MouseHook : IDisposable
                 case WM_MOUSEWHEEL:
                 {
                     short wheelDelta = (short)((info.mouseData >> 16) & 0xFFFF);
-                    // Normalize notch (120) to match web wheel delta (~100 per notch, inverted so down is positive)
-                    double dy = -(wheelDelta / 120.0) * 100.0;
+                    // Wheel forward (away from user) -> positive dy -> roll forward; toward user -> roll backward
+                    double dy = (wheelDelta / 120.0) * 100.0;
                     MouseScroll?.Invoke(0, dy);
                     break;
                 }
