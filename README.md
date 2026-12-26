@@ -1,6 +1,6 @@
-# Cat Cursor for macOS
+# Cat Cursor
 
-Чёрный кот-курсор для macOS (приложение в Menu Bar) и интерактивная веб-песочница на плоском 2D-стикерном Canvas-движке поверх процедурного 3D IK-скелета.
+Чёрный кот-курсор для Windows, macOS и веба на плоском 2D-стикерном Canvas-движке поверх процедурного 3D IK-скелета.
 
 ## Что умеет
 - **Стикерная 2D-графика без WebGL/Three.js:** силуэт на базе метаболов и Marching Squares с белой вырубной обводкой (`#F6F6F3`), объёмными бликами (`#414141`), золотыми глазами (`#EAB73C`), аналитической IK для 4 лап и гибким 12-сегментным хвостом.
@@ -32,7 +32,7 @@
 ## 2. Сборка `CatCursor.dmg` для macOS
 
 ### Вариант A — Через GitHub Actions (без Mac)
-1. Загрузи папку `cat-cursor-mac` в репозиторий на GitHub.
+1. Загрузи папку `cat-cursor` в репозиторий на GitHub.
 2. Запусти **Actions → Build macOS CatCursor → Run workflow**.
 3. Скачай артефакт **`CatCursor-macOS-DMG`** (`CatCursor.dmg`) — универсальная сборка для Apple Silicon и Intel.
 
