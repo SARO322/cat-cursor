@@ -414,6 +414,22 @@
     let meowOverlay = null;
     let grabState = null;
 
+    // Sleep ambient life: wake-up meow after >= 2 min sleep, sleepy mew every 3–5 min, sleep purr every 1.5–2.5 min
+    let sleepSec = 0;
+    let nextSleepPurrAt = 0;
+    let nextSleepMeowAt = 0;
+    let sleepPurrRem = 0;
+    let sleepMewVis = 0;
+    const randRange = (a, b) => a + Math.random() * (b - a);
+    const resetSleepAmbient = () => {
+      sleepSec = 0;
+      sleepPurrRem = 0;
+      sleepMewVis = 0;
+      nextSleepPurrAt = randRange(90, 150);
+      nextSleepMeowAt = randRange(180, 300);
+      if (abs(nextSleepMeowAt - nextSleepPurrAt) < 20) nextSleepMeowAt += 25;
+    };
+
     const rollState = { d: 0, dir: 1, rate: 0, until: -1e9, demo: -1e9 };
     const prevPacked = new Float64Array(N_CHANNELS);
     const prevPrevPacked = new Float64Array(N_CHANNELS);
@@ -446,6 +462,9 @@
         prevPrevPacked[ROOT_YAW_CH] -= bakedYaw;
         prevPacked[ROOT_YAW_CH] = 0;
         yawVel = 0;
+      }
+      if (clipState.name !== name && (name === 'sleep' || clipState.name === 'sleep')) {
+        resetSleepAmbient();
       }
       clipState = { name, t: startT || 0 };
       startBlend(blendDur);
@@ -525,9 +544,11 @@
       } else if (cur === 'purr360') {
         toIdle(0.14);
       } else if (cur === 'lieDown' || cur === 'sleep') {
+        const longSleep = cur === 'sleep' && sleepSec >= 120;
         switchClip('wake', cur === 'sleep' ? 0.05 : 0.12);
         clipState.full = !urgent;
         if (urgent && !reducedMotion) wakeHop = 1;
+        if (longSleep) meow(1, true);
       } else if (cur === 'wake' && urgent && clipState.full) {
         if (clipState.t > facts.riseAt) toIdle(0.16);
         else clipState.full = false;
@@ -535,12 +556,14 @@
     }
 
     function enqueueSwat(side) {
+      const longSleep = clipState.name === 'sleep' && sleepSec >= 120;
       if (clipState.name === 'purr360') switchClip('idle', 0.12);
       if (isRestClip(clipState.name) || clipState.name === 'wake' || clipState.name === 'loading' || clipState.name === 'roll') {
         switchClip('idle', 0.13);
         idlePhase = 0;
         gait = 'idle';
       }
+      if (longSleep) meow(1, true);
       if (!activeSwat) {
         activeSwat = { side, t: 0, hit: false };
         swatQueue = [];
@@ -576,16 +599,16 @@
       enqueueSwat(side);
     }
 
-    function meow(loud) {
+    function meow(loud, keepClip) {
       if (clipState.name === 'spinFall') return;
       loud = loud == null || !Number.isFinite(loud) ? 1 : clamp(+loud, 0, 1);
       idleSec = 0;
       wakeSlop = 0;
       anchor.x = pointer.x;
       anchor.y = pointer.y;
-      emit('meow', { loud });
+      emit('meow', { loud, sleepy: false });
 
-      if (clipState.name === 'lieDown' || clipState.name === 'sleep' || clipState.name === 'wake') {
+      if (!keepClip && (clipState.name === 'lieDown' || clipState.name === 'sleep' || clipState.name === 'wake')) {
         switchClip('idle', 0.16);
         idlePhase = 0;
         gait = 'idle';
@@ -1292,6 +1315,20 @@
           switchClip('sleep', 0.05);
         } else if (cur.name === 'sit' && idleSec > TUNE.sleepAfter) {
           switchClip('lieDown', 0.12, facts.sitAt);
+        } else if (cur.name === 'sleep') {
+          sleepSec += dt;
+          if (sleepPurrRem > 0) sleepPurrRem = max(0, sleepPurrRem - dt);
+          if (sleepMewVis > 0) sleepMewVis = max(0, sleepMewVis - dt);
+          if (sleepSec >= nextSleepPurrAt && sleepMewVis <= 0) {
+            sleepPurrRem = randRange(3.2, 4.2);
+            nextSleepPurrAt = sleepSec + randRange(90, 150);
+            if (abs(nextSleepMeowAt - nextSleepPurrAt) < 20) nextSleepMeowAt = max(nextSleepMeowAt, nextSleepPurrAt + 25);
+          } else if (sleepSec >= nextSleepMeowAt && sleepPurrRem <= 0) {
+            sleepMewVis = 1.1;
+            emit('meow', { loud: 0.35, sleepy: true });
+            nextSleepMeowAt = sleepSec + randRange(180, 300);
+            if (abs(nextSleepPurrAt - nextSleepMeowAt) < 20) nextSleepPurrAt = max(nextSleepPurrAt, nextSleepMeowAt + 25);
+          }
         }
       } else if (cur.name === 'loading') {
         cur.t += dt / curDef.duration;
@@ -1565,6 +1602,18 @@
         }
       }
 
+      if (curName === 'sleep') {
+        if (sleepMewVis > 0) {
+          const u = sin((sleepMewVis / 1.1) * PI);
+          pose.eyes.open = max(pose.eyes.open, 0.36 * u);
+          pose.head.earTilt += 0.14 * u;
+          pose.head.pitch -= 0.05 * u;
+        }
+        if (sleepPurrRem > 0) {
+          pose.fx.purr = max(pose.fx.purr, 0.45);
+        }
+      }
+
       if (meowOverlay) {
         meowOverlay.t += dt / clips.meow.duration;
         meowOverlay.clock += dt;
@@ -1667,6 +1716,7 @@
         hotspot: { x: pointer.x, y: pointer.y },
         grip: grabState && grabState.g > 0.02 ? { x: toScreenX(grabState.x), y: toScreenY(grabState.z), g: grabState.g, on: grabState.on } : null,
         away: hypot(toScreenX(root.x + reach * sin(yaw)) - pointer.x, toScreenY(root.z + reach * cos(yaw)) - pointer.y),
+        sleepPurr: curName === 'sleep' && sleepPurrRem > 0,
       };
 
       if (nextReported !== reportedState) {

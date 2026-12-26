@@ -51,6 +51,13 @@
     { dur: 0.21, f0: [680, 830, 760, 630], f1: [1150, 1620, 1440, 1100], f2: [2280, 2680, 2420, 2050], vib: 5.8 },
   ];
 
+  const SLEEPY_MEWS = [
+    // Soft drowsy "mrr-mew..."
+    { dur: 0.42, f0: [430, 520, 460, 360], f1: [760, 1080, 920, 680], f2: [1650, 1980, 1750, 1420], vib: 4.2 },
+    // Gentle sleepy sigh-mew
+    { dur: 0.36, f0: [460, 540, 490, 390], f1: [800, 1140, 980, 720], f2: [1720, 2050, 1820, 1480], vib: 3.8 },
+  ];
+
   function createCatAudio(options = {}) {
     let volume = 50;
     let muted = false;
@@ -125,19 +132,24 @@
     }
 
     // --- 1. Vocal Formant Meow ---
-    function playMeow(loud = 1) {
+    function playMeow(loud = 1, sleepy = false) {
       if (!ensureContext()) return;
-      const isLoud = loud > 0.5;
+      const isSleepy = !!sleepy;
+      const isLoud = !isSleepy && loud > 0.5;
       if (!throttle('meow', isLoud ? 0.42 : 0.24)) return;
 
-      const preset = isLoud
-        ? MEOW_VARIANTS[(variantIdx = (variantIdx + 1 + Math.floor(Math.random() * 2)) % MEOW_VARIANTS.length)]
-        : SOFT_MEWS[Math.floor(Math.random() * SOFT_MEWS.length)];
+      const preset = isSleepy
+        ? SLEEPY_MEWS[Math.floor(Math.random() * SLEEPY_MEWS.length)]
+        : isLoud
+          ? MEOW_VARIANTS[(variantIdx = (variantIdx + 1 + Math.floor(Math.random() * 2)) % MEOW_VARIANTS.length)]
+          : SOFT_MEWS[Math.floor(Math.random() * SOFT_MEWS.length)];
 
       const now = ctx.currentTime;
-      const pitch = BLACK_CAT_PITCH * (0.97 + Math.random() * 0.06);
+      const pitch = BLACK_CAT_PITCH * (isSleepy ? (0.93 + Math.random() * 0.05) : (0.97 + Math.random() * 0.06));
       const dur = preset.dur;
-      const amp = (isLoud ? 0.34 : 0.19) * (0.65 + 0.35 * clamp(loud, 0, 1));
+      const amp = isSleepy
+        ? 0.14
+        : (isLoud ? 0.34 : 0.19) * (0.65 + 0.35 * clamp(loud, 0, 1));
 
       // Glottal source: blended sawtooth + triangle + vibrato
       const saw = ctx.createOscillator();
@@ -202,11 +214,11 @@
 
       const warmth = ctx.createBiquadFilter();
       warmth.type = 'lowpass';
-      warmth.frequency.value = 3400;
+      warmth.frequency.value = isSleepy ? 1850 : 3400;
 
       const env = ctx.createGain();
       env.gain.setValueAtTime(0.0001, now);
-      env.gain.exponentialRampToValueAtTime(amp, now + 0.042);
+      env.gain.exponentialRampToValueAtTime(amp, now + (isSleepy ? 0.085 : 0.042));
       env.gain.setValueAtTime(amp * 0.92, t2);
       env.gain.exponentialRampToValueAtTime(0.0001, t3 + 0.03);
 
@@ -479,10 +491,10 @@
       }
     }
 
-    function onFrame(currentState) {
+    function onFrame(currentState, sleepPurr = false) {
       if (!ctx || !enabled || muted) return;
       const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      setLoop('purr', currentState === 'purr360');
+      setLoop('purr', currentState === 'purr360' || (currentState === 'sleep' && !!sleepPurr));
       setLoop('roll', currentState === 'roll');
       setLoop('sleep', currentState === 'sleep' && nowMs - sleepStartedAt < 14000);
     }

@@ -74,7 +74,7 @@
         currentState = e.state;
         audio.change(e.state, e.prev);
       });
-      controller.on('meow', (e) => audio.meow(e.loud));
+      controller.on('meow', (e) => audio.meow(e.loud, e.sleepy));
       controller.on('hit', ({ side, x, y }) => {
         audio.paw(side);
         const sc = effectiveScale();
@@ -150,7 +150,7 @@
         }
 
         const snap = (lastSnapshot = controller.update(dt, performance.now()));
-        audio.frame(currentState);
+        audio.frame(currentState, snap.sleepPurr);
 
         if (yarnVisible) {
           const b = yarn.b;

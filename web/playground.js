@@ -273,7 +273,7 @@
   renderVolBar(volState.level);
 
   controller.on('hit', (e) => audio.paw(e.side));
-  controller.on('meow', (e) => audio.meow(e.loud));
+  controller.on('meow', (e) => audio.meow(e.loud, e.sleepy));
   controller.on('state', (e) => audio.change(e.state, e.prev));
 
   // --- YarnBall & Click Ripples ---
@@ -1665,7 +1665,7 @@
     }
 
     const snap = (lastSnapshot = controller.update(dt, nowMs));
-    audio.frame(currentCatState);
+    audio.frame(currentCatState, snap.sleepPurr);
 
     if (activeView === 'play') {
       if (autoYarnDemo) stepAutoYarnDemo(snap, dt);
