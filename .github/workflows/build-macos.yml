@@ -3,6 +3,11 @@ name: Build macOS CatCursor
 on:
   push:
     branches: [ main, master ]
+    paths:
+      - 'macos/**'
+      - 'web/**'
+      - 'scripts/**'
+      - '.github/workflows/build-macos.yml'
   workflow_dispatch:
 
 permissions:

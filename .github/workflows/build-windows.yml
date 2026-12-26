@@ -1,0 +1,49 @@
+name: Build Windows CatCursor
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'windows/**'
+      - 'web/**'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish single-file CatCursor.exe (win-x64)
+        run: |
+          dotnet publish windows/CatCursor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist-win
+
+      - name: Upload CatCursor-Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CatCursor-Windows-EXE
+          path: dist-win/CatCursor.exe
+
+      - name: Attach CatCursor.exe to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          NOTES=$'Универсальная сборка чёрного кота-курсора для **macOS** и **Windows**.\n\n### macOS (`CatCursor.dmg`)\n1. Скачайте **CatCursor.dmg** и перетащите **CatCursor** в **Applications (Программы)**.\n2. Первый запуск: нажмите по **CatCursor** в Программах **правой кнопкой → Открыть → Открыть** (или выполните в Терминале: `xattr -cr /Applications/CatCursor.app`).\n3. Выдайте доступ в *Системные настройки → Конфиденциальность и безопасность → Универсальный доступ (Accessibility)*.\n\n### Windows (`CatCursor.exe`)\n1. Скачайте **CatCursor.exe** (один автономный файл, установка не требуется).\n2. Запустите двойным кликом (если Windows SmartScreen покажет предупреждение — нажмите **Подробнее → Выполнить в любом случае**).\n3. Кот появится поверх всех окон, а настройки (звук, размер, клубок, скрытие курсора, автозапуск) — по правому клику на иконке котика в трее (возле часов).'
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-win/CatCursor.exe --clobber
+            gh release edit "$TAG" --title "CatCursor ($TAG)" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist-win/CatCursor.exe --title "CatCursor ($TAG)" --notes "$NOTES"
+          fi

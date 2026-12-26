@@ -1,5 +1,8 @@
 .DS_Store
 dist/
+dist-win/
 macos/.build/
 macos/.swiftpm/
+windows/bin/
+windows/obj/
 backup-minimal-v1/
