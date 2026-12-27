@@ -121,6 +121,19 @@ public sealed class UpdateService : IDisposable
 
             if (IsNewerVersion(cleanVer, CurrentVersion))
             {
+                if (string.IsNullOrEmpty(downloadUrl))
+                {
+                    if (manual)
+                    {
+                        PublishState(new UpdateStateDto
+                        {
+                            Status = "upToDate",
+                            Message = $"Обновление v{cleanVer} ещё собирается для Windows. Попробуйте позже."
+                        });
+                    }
+                    return;
+                }
+
                 bool isSkipped = !manual
                     && !string.IsNullOrWhiteSpace(skippedVersion)
                     && string.Equals(skippedVersion.Trim().TrimStart('v', 'V'), cleanVer, StringComparison.OrdinalIgnoreCase);
@@ -135,7 +148,7 @@ public sealed class UpdateService : IDisposable
                     Status = "available",
                     LatestVersion = cleanVer,
                     Notes = body,
-                    CanAutoInstall = !string.IsNullOrEmpty(downloadUrl)
+                    CanAutoInstall = true
                 });
                 UpdateAvailable?.Invoke(cleanVer, body);
             }

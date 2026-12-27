@@ -169,6 +169,14 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
         runJS("window.CatBridge && window.CatBridge.toggleLoading();")
     }
 
+    func setSystemLoading(_ loading: Bool) {
+        runJS("window.CatBridge && window.CatBridge.setSystemLoading(\(loading ? "true" : "false"));")
+    }
+
+    func recoverAudio() {
+        runJS("window.CatBridge && window.CatBridge.recoverAudio();")
+    }
+
     func triggerMeow() {
         runJS("window.CatBridge && window.CatBridge.meow();")
     }

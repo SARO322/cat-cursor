@@ -9,9 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let cursorHider = CursorHider()
     private let updater = UpdateService()
     private var periodicUpdateTimer: Timer?
+    private var waitCursorTimer: Timer?
+    private var lastSystemLoading: Bool = false
 
-    // Persisted preferences (Black Cat Only)
+    // Persisted preferences
     private let defaults = UserDefaults.standard
+    private var uiTheme: String = "system"
+    private var petType: String = "cat"
     private var isEnabled: Bool = true
     private var hideCursor: Bool = false
     private var soundEnabled: Bool = true
@@ -25,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sleepDelay: Int = 3
     private var allowClickSwat: Bool = true
     private var reducedMotion: Bool = false
+    private var autoLoadingSpinner: Bool = true
     private var allowSleep: Bool = true
     private var allowSleepSounds: Bool = true
     private var allowScrollRoll: Bool = true
@@ -43,17 +48,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var skippedVersion: String = ""
     private var startupPromptShown: Bool = false
 
-    // Dynamic menu items
+    // Dynamic menu items (compact)
     private var updateAvailableItem: NSMenuItem!
     private var updateSeparatorItem: NSMenuItem!
     private var activeItem: NSMenuItem!
-    private var hideCursorItem: NSMenuItem!
-    private var yarnItem: NSMenuItem!
+    private var voiceItem: NSMenuItem!
     private var soundItem: NSMenuItem!
     private var loginItem: NSMenuItem!
     private var accessibilityItem: NSMenuItem!
-    private var sizeItems: [Double: NSMenuItem] = [:]
-    private var volumeItems: [Int: NSMenuItem] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         loadPreferences()
@@ -92,17 +94,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, self.autoCheckUpdates else { return }
             self.updater.checkForUpdates(manual: false, skippedVersion: self.skippedVersion)
         }
+
+        // Recover Web Audio context after macOS wakes from sleep
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleSystemWake),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+
+        // System wait-cursor monitor for automatic head spinner
+        waitCursorTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.pollSystemWaitCursor()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        waitCursorTimer?.invalidate()
         periodicUpdateTimer?.invalidate()
         cursorHider.setHidden(false)
         inputMonitor.stop()
     }
 
+    @objc private func handleSystemWake() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.overlay.recoverAudio()
+        }
+    }
+
+    private func pollSystemWaitCursor() {
+        guard isEnabled && autoLoadingSpinner else {
+            if lastSystemLoading {
+                lastSystemLoading = false
+                overlay.setSystemLoading(false)
+            }
+            return
+        }
+
+        let isWaiting = Self.isSystemCursorWaiting()
+        if isWaiting != lastSystemLoading {
+            lastSystemLoading = isWaiting
+            overlay.setSystemLoading(isWaiting)
+        }
+    }
+
+    private static func isSystemCursorWaiting() -> Bool {
+        guard let cursor = NSCursor.currentSystem else { return false }
+        let sel = NSSelectorFromString("_coreCursorType")
+        guard cursor.responds(to: sel), let imp = cursor.method(for: sel) else { return false }
+        typealias CoreCursorTypeFn = @convention(c) (AnyObject, Selector) -> Int
+        let fn = unsafeBitCast(imp, to: CoreCursorTypeFn.self)
+        let cursorType = fn(cursor, sel)
+        // CoreCursor types: 4 = wait (spinning beachball), 16 = busyButClickable
+        return cursorType == 4 || cursorType == 16
+    }
+
     // MARK: - Preferences
 
     private func loadPreferences() {
+        if let t = defaults.string(forKey: "cat.uiTheme"), t == "dark" || t == "light" || t == "system" {
+            uiTheme = t
+        }
+        if let p = defaults.string(forKey: "cat.petType"), p == "macaw" || p == "cat" {
+            petType = p
+        }
         if defaults.object(forKey: "cat.sound") != nil {
             soundEnabled = defaults.bool(forKey: "cat.sound")
         }
@@ -141,6 +197,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if defaults.object(forKey: "cat.reducedMotion") != nil {
             reducedMotion = defaults.bool(forKey: "cat.reducedMotion")
         }
+        if defaults.object(forKey: "cat.autoLoadingSpinner") != nil {
+            autoLoadingSpinner = defaults.bool(forKey: "cat.autoLoadingSpinner")
+        }
         if defaults.object(forKey: "cat.allowSleep") != nil {
             allowSleep = defaults.bool(forKey: "cat.allowSleep")
         }
@@ -173,6 +232,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func savePreferences() {
+        defaults.set(uiTheme, forKey: "cat.uiTheme")
+        defaults.set(petType, forKey: "cat.petType")
         defaults.set(soundEnabled, forKey: "cat.sound")
         defaults.set(volume, forKey: "cat.volume")
         defaults.set(hideCursor, forKey: "cat.hideCursor")
@@ -185,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(sleepDelay, forKey: "cat.sleepDelay")
         defaults.set(allowClickSwat, forKey: "cat.allowClickSwat")
         defaults.set(reducedMotion, forKey: "cat.reducedMotion")
+        defaults.set(autoLoadingSpinner, forKey: "cat.autoLoadingSpinner")
         defaults.set(allowSleep, forKey: "cat.allowSleep")
         defaults.set(allowSleepSounds, forKey: "cat.allowSleepSounds")
         defaults.set(allowScrollRoll, forKey: "cat.allowScrollRoll")
@@ -206,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func pushConfigToOverlay() {
         overlay.setConfig([
+            "petType": petType,
             "allowSleep": allowSleep,
             "allowSleepSounds": allowSleepSounds,
             "allowScrollRoll": allowScrollRoll,
@@ -270,11 +333,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let ctrl = SettingsWindowController()
+            let ctrl = SettingsWindowController(initialTheme: uiTheme)
             ctrl.onAction = { [weak self] action, payload in
                 self?.handleSettingsAction(action, payload: payload)
             }
             settingsWindow = ctrl
+        } else {
+            settingsWindow?.applyTheme(uiTheme)
         }
         pushSettingsState()
         settingsWindow?.pushUpdateState(updater.state.toDictionary())
@@ -286,6 +351,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow?.pushState([
             "version": updater.currentVersion,
             "platform": "macos",
+            "uiTheme": uiTheme,
+            "petType": petType,
             "isEnabled": isEnabled,
             "catScale": catScale,
             "catOpacity": catOpacity,
@@ -297,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "sleepDelay": sleepDelay,
             "allowClickSwat": allowClickSwat,
             "reducedMotion": reducedMotion,
+            "autoLoadingSpinner": autoLoadingSpinner,
             "soundEnabled": soundEnabled,
             "volume": volume,
             "allowSleep": allowSleep,
@@ -378,6 +446,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func applySettingFromUI(key: String, value: Any?) {
         switch key {
+        case "uiTheme":
+            if let raw = value as? String {
+                uiTheme = (raw == "dark" || raw == "light") ? raw : "system"
+                settingsWindow?.applyTheme(uiTheme)
+                savePreferences()
+            }
+        case "petType":
+            if let raw = value as? String {
+                petType = (raw == "macaw") ? "macaw" : "cat"
+                pushConfigToOverlay()
+                savePreferences()
+                refreshMenuStates()
+            }
+
         case "isEnabled":
             if let v = value as? Bool { setEnabled(v) }
 
@@ -505,6 +587,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 savePreferences()
             }
 
+        case "autoLoadingSpinner":
+            if let v = value as? Bool {
+                autoLoadingSpinner = v
+                if !autoLoadingSpinner && lastSystemLoading {
+                    lastSystemLoading = false
+                    overlay.setSystemLoading(false)
+                }
+                savePreferences()
+            }
+
         case "santaHat":
             if let v = value as? Bool {
                 santaHat = v
@@ -596,6 +688,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func resetSettings() {
+        uiTheme = "system"
+        petType = "cat"
         isEnabled = true
         hideCursor = false
         soundEnabled = true
@@ -609,6 +703,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sleepDelay = 3
         allowClickSwat = true
         reducedMotion = false
+        autoLoadingSpinner = true
         allowSleep = true
         allowSleepSounds = true
         allowScrollRoll = true
@@ -628,6 +723,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         cursorHider.setHidden(false)
         overlay.show()
+        settingsWindow?.applyTheme(uiTheme)
         applySettingsToOverlay()
         savePreferences()
         refreshMenuStates()
@@ -686,63 +782,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         activeItem.target = self
         menu.addItem(activeItem)
 
-        hideCursorItem = NSMenuItem(title: "Скрывать курсор", action: #selector(toggleHideCursor), keyEquivalent: "h")
-        hideCursorItem.target = self
-        menu.addItem(hideCursorItem)
+        voiceItem = NSMenuItem(title: "Мяу!", action: #selector(triggerMeow), keyEquivalent: "")
+        voiceItem.target = self
+        menu.addItem(voiceItem)
 
-        yarnItem = NSMenuItem(title: "Клубок пряжи", action: #selector(toggleYarn), keyEquivalent: "y")
-        yarnItem.target = self
-        menu.addItem(yarnItem)
-
-        let loadingItem = NSMenuItem(title: "Спиннер загрузки", action: #selector(triggerLoading), keyEquivalent: "l")
-        loadingItem.target = self
-        menu.addItem(loadingItem)
-
-        soundItem = NSMenuItem(title: "Звуковые эффекты", action: #selector(toggleSound), keyEquivalent: "m")
+        soundItem = NSMenuItem(title: "Звук вкл/выкл", action: #selector(toggleSound), keyEquivalent: "m")
         soundItem.target = self
         menu.addItem(soundItem)
-
-        // Volume submenu
-        let volMenu = NSMenu()
-        let volPresets: [(String, Int)] = [
-            ("Выкл (0%)", 0),
-            ("25%", 25),
-            ("50%", 50),
-            ("75%", 75),
-            ("100%", 100)
-        ]
-        for (title, level) in volPresets {
-            let item = NSMenuItem(title: title, action: #selector(selectVolume(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = level
-            volMenu.addItem(item)
-            volumeItems[level] = item
-        }
-        let volParent = NSMenuItem(title: "Громкость", action: nil, keyEquivalent: "")
-        volParent.submenu = volMenu
-        menu.addItem(volParent)
-
-        let meowNow = NSMenuItem(title: "Мяу!", action: #selector(triggerMeow), keyEquivalent: "")
-        meowNow.target = self
-        menu.addItem(meowNow)
-
-        // Size submenu
-        let sizeMenu = NSMenu()
-        let sizes: [(String, Double)] = [
-            ("Маленький (0.75×)", 0.75),
-            ("Обычный (1.0×)", 1.0),
-            ("Крупный (1.35×)", 1.35)
-        ]
-        for (title, val) in sizes {
-            let item = NSMenuItem(title: title, action: #selector(selectSize(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = val
-            sizeMenu.addItem(item)
-            sizeItems[val] = item
-        }
-        let sizeParent = NSMenuItem(title: "Размер котика", action: nil, keyEquivalent: "")
-        sizeParent.submenu = sizeMenu
-        menu.addItem(sizeParent)
 
         menu.addItem(.separator())
 
@@ -773,26 +819,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshMenuStates() {
+        let isMacaw = (petType == "macaw")
+        activeItem.title = isMacaw ? "Попугай активен" : "Кот активен"
+        voiceItem.title = isMacaw ? "Чирик!" : "Мяу!"
         activeItem.state = isEnabled ? .on : .off
-        hideCursorItem.state = hideCursor ? .on : .off
-        yarnItem.state = yarnVisible ? .on : .off
         soundItem.state = (soundEnabled && volume > 0) ? .on : .off
-
-        for (val, item) in sizeItems {
-            item.state = abs(val - catScale) < 0.05 ? .on : .off
-        }
-
-        let effectiveVol = soundEnabled ? volume : 0
-        for (lvl, item) in volumeItems {
-            item.state = (lvl == effectiveVol) ? .on : .off
-        }
-
         loginItem.state = isLaunchAtLoginEnabled() ? .on : .off
 
-        if InputMonitor.isAccessibilityTrusted {
-            accessibilityItem.title = "Универсальный доступ: выдан ✓"
-            accessibilityItem.isEnabled = false
-        } else {
+        let trusted = InputMonitor.isAccessibilityTrusted
+        accessibilityItem.isHidden = trusted
+        if !trusted {
             accessibilityItem.title = "Выдать Универсальный доступ…"
             accessibilityItem.isEnabled = true
         }
@@ -808,6 +844,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             overlay.show()
             if hideCursor { cursorHider.setHidden(true) }
         } else {
+            if lastSystemLoading {
+                lastSystemLoading = false
+                overlay.setSystemLoading(false)
+            }
             cursorHider.setHidden(false)
             overlay.hide()
         }
@@ -817,28 +857,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleActive() {
         setEnabled(!isEnabled)
-    }
-
-    @objc private func toggleHideCursor() {
-        hideCursor.toggle()
-        let activeHide = hideCursor && isEnabled
-        cursorHider.setHidden(activeHide)
-        overlay.setHideCursor(activeHide)
-        savePreferences()
-        refreshMenuStates()
-        pushSettingsState()
-    }
-
-    @objc private func toggleYarn() {
-        yarnVisible.toggle()
-        overlay.setYarn(yarnVisible)
-        savePreferences()
-        refreshMenuStates()
-        pushSettingsState()
-    }
-
-    @objc private func triggerLoading() {
-        overlay.toggleLoading()
     }
 
     @objc private func toggleSound() {
@@ -854,29 +872,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pushSettingsState()
     }
 
-    @objc private func selectVolume(_ sender: NSMenuItem) {
-        guard let level = sender.representedObject as? Int else { return }
-        volume = level
-        soundEnabled = level > 0
-        overlay.setVolume(volume)
-        overlay.setSound(soundEnabled)
-        if soundEnabled { overlay.triggerMeow() }
-        savePreferences()
-        refreshMenuStates()
-        pushSettingsState()
-    }
-
     @objc private func triggerMeow() {
         overlay.triggerMeow()
-    }
-
-    @objc private func selectSize(_ sender: NSMenuItem) {
-        guard let val = sender.representedObject as? Double else { return }
-        catScale = val
-        overlay.setScale(catScale)
-        savePreferences()
-        refreshMenuStates()
-        pushSettingsState()
     }
 
     private func isLaunchAtLoginEnabled() -> Bool {

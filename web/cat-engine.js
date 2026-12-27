@@ -264,8 +264,9 @@
     for (const k of keys) obj[k] = clamp(obj[k], 0, 1);
   }
 
-  function buildClipFacts() {
-    const clips = getClips().clips;
+  function buildClipFacts(clipBank) {
+    const bank = clipBank || getClips();
+    const clips = bank.clips;
     const facts = { C: clips };
     const findClosestFrame = (clipName, u0, u1, targetPose) => {
       let bestU = u0, bestErr = 1e9;
@@ -297,7 +298,7 @@
     facts.gait = {};
     for (const gName of ['walk', 'run']) {
       const info = {
-        stride: clips[gName].strideLength || (getClips().strideLength || {})[gName] || 60,
+        stride: clips[gName].strideLength || (bank.strideLength || {})[gName] || 60,
         mid: {},
         air: [],
       };
@@ -340,10 +341,12 @@
   // 3. CatController
   // =========================================================================
   function createController(options) {
-    const opts = Object.assign({ x: 0, y: 0, scale: 1, reducedMotion: false, heading: DEFAULT_HEADING }, options);
-    const facts = buildClipFacts();
-    const clips = facts.C;
-    const reach = facts.reach;
+    const opts = Object.assign({ x: 0, y: 0, scale: 1, reducedMotion: false, heading: DEFAULT_HEADING, petType: 'cat' }, options);
+    let petType = opts.petType === 'macaw' ? 'macaw' : 'cat';
+    const resolveClipBank = (type) => (type === 'macaw' && global.MacawClips ? global.MacawClips : global.CatClips);
+    let facts = buildClipFacts(resolveClipBank(petType));
+    let clips = facts.C;
+    let reach = facts.reach;
 
     let scale = opts.scale;
     let reducedMotion = !!opts.reducedMotion;
@@ -439,6 +442,8 @@
     let nextSleepMeowAt = 0;
     let sleepPurrRem = 0;
     let sleepMewVis = 0;
+    let displayIdleSec = 0;
+    let nextDisplayAt = 45 + Math.random() * 55;
     const randRange = (a, b) => a + Math.random() * (b - a);
     const resetSleepAmbient = () => {
       sleepSec = 0;
@@ -481,6 +486,10 @@
         prevPrevPacked[ROOT_YAW_CH] -= bakedYaw;
         prevPacked[ROOT_YAW_CH] = 0;
         yawVel = 0;
+      }
+      if (clipState.name !== 'lieDown' && name === 'lieDown') {
+        const bank = resolveClipBank(petType);
+        if (bank && bank.nextSleepVariant) bank.nextSleepVariant();
       }
       if (clipState.name !== name && (name === 'sleep' || clipState.name === 'sleep')) {
         resetSleepAmbient();
@@ -561,7 +570,7 @@
         gait = 'idle';
         idlePhase = 0;
       };
-      if (cur === 'sit' || cur === 'loading' || cur === 'roll' || (cur === 'lieDown' && clipState.t < facts.sitAt + 0.12)) {
+      if (cur === 'sit' || cur === 'loading' || cur === 'roll' || cur === 'display' || (cur === 'lieDown' && clipState.t < facts.sitAt + 0.12)) {
         toIdle(0.17);
       } else if (cur === 'purr360') {
         toIdle(0.14);
@@ -579,7 +588,7 @@
 
     function enqueueSwat(side) {
       const longSleep = clipState.name === 'sleep' && sleepSec >= 120;
-      if (clipState.name === 'purr360') switchClip('idle', 0.12);
+      if (clipState.name === 'purr360' || clipState.name === 'display') switchClip('idle', 0.12);
       if (isRestClip(clipState.name) || clipState.name === 'wake' || clipState.name === 'loading' || clipState.name === 'roll') {
         switchClip('idle', 0.13);
         idlePhase = 0;
@@ -1099,7 +1108,7 @@
       const wx0 = root.x + pose.root.x;
       const wz0 = root.z + pose.root.z;
       const canPlant = curName === 'idle' || curName === 'sit' || curName === 'loading';
-      const unplanted = airborneLift > 1.2 || !canPlant;
+      const unplanted = airborneLift > 1.2 || (pose.root.y || 0) > 2.0 || !canPlant;
       const steppingCount = ALL_LEGS.filter((l) => feet[l] && feet[l].step).length;
       const isSettled = smoothedSpeed < 14 && abs(yawVel) < 0.6;
       const moveEnergy = hypot(vel.x, vel.z * TILT_POW) + abs(yawVel) * 20;
@@ -1321,10 +1330,30 @@
         cur.far = hypot(toWorldX(pointer.x) - cur.hx, toWorldZ(pointer.y) - cur.hz) > max(80, cur.len * 1.2) ? cur.far + dt : 0;
         const escaped = cur.far > 0.14;
         if (cur.t >= 1 || escaped) {
-          switchClip('idle', escaped ? 0.14 : 0.1);
+          if (!escaped && petType === 'macaw' && clips.display) {
+            switchClip('display', 0.16);
+            displayIdleSec = 0;
+            nextDisplayAt = randRange(50, 100);
+          } else {
+            switchClip('idle', escaped ? 0.14 : 0.1);
+          }
           gait = 'idle';
           idlePhase = 0;
           softCooldownUntil = clockMs + TUNE.cooldown * 1000;
+        }
+      } else if (cur.name === 'display') {
+        cur.t += dt / curDef.duration;
+        idleSec = 0;
+        if (movedFromAnchor > TUNE.runWakePx || ptrSpeedPx > 260 || (loadingActive && !activeSwat)) {
+          switchClip('idle', 0.14);
+          gait = 'idle';
+          idlePhase = 0;
+        } else if (cur.t >= 1) {
+          switchClip('idle', 0.16);
+          gait = 'idle';
+          idlePhase = 0;
+          anchor.x = pointer.x;
+          anchor.y = pointer.y;
         }
       } else if (cur.name === 'wake') {
         const isFast = !cur.full;
@@ -1470,8 +1499,28 @@
         desiredYaw = yaw;
       }
 
+      // Macaw: smoothly turn toward the screen during petting & royal wing display, and sporadically show off while perched
+      if (petType === 'macaw' && (clipState.name === 'purr360' || clipState.name === 'display')) {
+        const yw = wrap(yaw);
+        const targetYaw = abs(yw) > 0.55 ? (yw >= 0 ? 0.42 : -0.42) : yw;
+        yaw = wrap(yaw + wrap(targetYaw - yaw) * (1 - exp(-dt / 0.16)));
+        desiredYaw = yaw;
+      }
+      if (petType === 'macaw' && clips.display && !wantLoading && !activeSwat && !grabState && !dash && !demoOrbit) {
+        if (clipState.name === 'idle' && gait === 'idle') {
+          displayIdleSec += dt;
+          if (displayIdleSec >= nextDisplayAt && !pendingRestState) {
+            displayIdleSec = 0;
+            nextDisplayAt = randRange(55, 110);
+            switchClip('display', 0.18);
+          }
+        } else if (clipState.name !== 'sit') {
+          displayIdleSec = max(0, displayIdleSec - dt * 0.5);
+        }
+      }
+
       // Sub-stepped locomotion <= 6 ms
-      if (clipState.name !== 'spinFall' && !isRestClip(clipState.name) && !(clipState.name === 'wake' && clipState.full)) {
+      if (clipState.name !== 'spinFall' && clipState.name !== 'display' && !isRestClip(clipState.name) && !(clipState.name === 'wake' && clipState.full)) {
         const steps = max(1, Math.ceil(dt / 0.006));
         const subDt = dt / steps;
         let avgVx = 0, avgVz = 0;
@@ -1976,8 +2025,27 @@
           startBlend(0.15);
         }
       },
+      setPetType(nextPet) {
+        const normalized = nextPet === 'macaw' ? 'macaw' : 'cat';
+        if (normalized === petType) return;
+        petType = normalized;
+        facts = buildClipFacts(resolveClipBank(petType));
+        clips = facts.C;
+        reach = facts.reach;
+        activeSwat = null;
+        swatQueue = [];
+        dashSwatQueue = null;
+        for (const k in feet) delete feet[k];
+        startBlend(0.18);
+      },
+      getPetType() {
+        return petType;
+      },
       setConfig(next) {
         if (!next || typeof next !== 'object') return;
+        if (next.petType !== undefined) {
+          this.setPetType(next.petType);
+        }
         if (next.allowSleep !== undefined) {
           config.allowSleep = !!next.allowSleep;
           if (!config.allowSleep && isRestClip(clipState.name)) {
@@ -2793,7 +2861,9 @@
         }
       }
 
-      if (spd > 0) {
+      if (held) {
+        idleTimer = 0;
+      } else if (spd > 0) {
         idleTimer = 0;
         const damped = Math.max(0, spd * Math.exp(-1.18 * dt) - 52 * dt);
         const ratio = damped / spd;
@@ -2807,10 +2877,15 @@
         if (ball.x > box.x1 && ball.vx > 0) { ball.x = box.x1; ball.vx = -Math.abs(ball.vx) * 0.62; }
         if (ball.z < box.z0 && ball.vz < 0) { ball.z = box.z0; ball.vz = Math.abs(ball.vz) * 0.62; }
         if (ball.z > box.z1 && ball.vz > 0) { ball.z = box.z1; ball.vz = -Math.abs(ball.vz) * 0.62; }
-      } else if (!held && growEnabled && ball.r > baseR + 0.2) {
+      } else if (growEnabled && ball.r > baseR + 0.05) {
         idleTimer += dt;
-        if (idleTimer > 18) {
-          ball.r = Math.max(baseR, ball.r - dt * 2.2);
+        if (idleTimer >= 15) {
+          const shrinkSpeed = Math.max(1.6, (ball.r - baseR) * 0.45);
+          ball.r = Math.max(baseR, ball.r - dt * shrinkSpeed);
+          if (ball.r - baseR <= 0.05) {
+            ball.r = baseR;
+            idleTimer = 0;
+          }
           updateBoxPadding();
         }
       }

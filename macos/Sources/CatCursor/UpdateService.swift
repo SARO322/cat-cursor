@@ -119,6 +119,17 @@ final class UpdateService: NSObject, URLSessionDownloadDelegate {
             self.latestDmgURL = dmgURL
 
             if Self.isNewer(candidate: cleanVer, current: self.currentVersion) {
+                let hasMacAsset = (zipURL != nil || dmgURL != nil)
+                if !hasMacAsset {
+                    if manual {
+                        self.publish(UpdateState(
+                            status: "upToDate",
+                            message: "Обновление v\(cleanVer) ещё собирается для macOS. Попробуйте позже."
+                        ))
+                    }
+                    return
+                }
+
                 let skipClean = (skippedVersion ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))

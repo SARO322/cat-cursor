@@ -5,7 +5,11 @@
   'use strict';
 
   const $id = (id) => document.getElementById(id);
-  const { clips: CLIPS, names: CLIP_NAMES } = window.CatClips;
+  let petType = 'cat';
+  const getClipBank = () => (petType === 'macaw' && window.MacawClips ? window.MacawClips : window.CatClips);
+  const getRig = () => (petType === 'macaw' && window.MacawRig ? window.MacawRig : window.CatRig);
+  let CLIPS = window.CatClips.clips;
+  const CLIP_NAMES = window.CatClips.names;
   const CatRig = window.CatRig;
   const CatController = window.CatController;
   const YarnBall = window.YarnBall;
@@ -69,7 +73,7 @@
   function drawClipAt(ctx, clipName, u, yaw, drawOpts) {
     const pose = CLIPS[clipName].pose(u, yaw);
     pose.root.yaw += yaw;
-    CatRig.draw(ctx, pose, drawOpts);
+    getRig().draw(ctx, pose, drawOpts);
   }
 
   // --- Viewport & Controller ---
@@ -118,6 +122,37 @@
   // --- Audio & Volume Slider (#vol) ---
   const audio = CatAudio.create();
   const btnSound = $id('sound');
+
+  // --- Pet Switcher Pill (Cat / Hyacinth Macaw) ---
+  const btnPetToggle = $id('pet-toggle');
+  if (btnPetToggle) {
+    try {
+      const savedPet = localStorage.getItem('cat-cursor-pet');
+      if (savedPet === 'macaw') {
+        petType = 'macaw';
+        CLIPS = getClipBank().clips;
+        controller.setPetType('macaw');
+        audio.setPetType('macaw');
+      }
+    } catch (_) {}
+    const syncPetBtn = () => {
+      btnPetToggle.textContent = petType === 'macaw' ? 'Ара' : 'Кот';
+      btnPetToggle.setAttribute('aria-pressed', String(petType === 'macaw'));
+    };
+    syncPetBtn();
+    btnPetToggle.addEventListener('click', () => {
+      petType = petType === 'macaw' ? 'cat' : 'macaw';
+      CLIPS = getClipBank().clips;
+      controller.setPetType(petType);
+      audio.setPetType(petType);
+      try { localStorage.setItem('cat-cursor-pet', petType); } catch (_) {}
+      syncPetBtn();
+      if (typeof invalidateAllStrips === 'function') invalidateAllStrips();
+    });
+    for (const ev of ['pointerdown', 'pointerup']) {
+      btnPetToggle.addEventListener(ev, (e) => e.stopPropagation());
+    }
+  }
   const volEl = $id('vol');
   const volState = {
     level: audio.getVolume(),
@@ -1891,7 +1926,7 @@
 
     for (const toy of toysBehind) toy.draw(catCtx);
 
-    CatRig.draw(useTopOverlay ? overCtx : catCtx, snap.pose, {
+    getRig().draw(useTopOverlay ? overCtx : catCtx, snap.pose, {
       x: snap.x,
       y: snap.y,
       scale: snap.scale,

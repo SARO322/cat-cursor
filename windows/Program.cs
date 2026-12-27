@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -27,6 +28,9 @@ internal sealed class CatCursorAppContext : ApplicationContext
 {
     private const string StartupRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupValueName = "CatCursor";
+    private const uint CURSOR_SHOWING = 0x00000001;
+    private static readonly IntPtr IDC_WAIT = new(32514);
+    private static readonly IntPtr IDC_APPSTARTING = new(32650);
 
     private readonly OverlayForm _overlay;
     private readonly MouseHook _mouseHook;
@@ -35,10 +39,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private readonly UpdateService _updater;
     private readonly System.Windows.Forms.Timer _initialUpdateTimer;
     private readonly System.Windows.Forms.Timer _periodicUpdateTimer;
+    private readonly System.Windows.Forms.Timer _waitCursorTimer;
     private readonly System.Windows.Forms.Timer? _firstRunTimer;
+    private readonly IntPtr _waitCursorHandle;
+    private readonly IntPtr _appStartingCursorHandle;
+    private bool _lastSystemLoading;
     private SettingsForm? _settingsForm;
 
-    // Persisted preferences (Black Cat Only)
+    // Persisted preferences
+    private string _uiTheme = "system";
+    private string _petType = "cat";
     private bool _isEnabled = true;
     private bool _hideCursor;
     private bool _soundEnabled = true;
@@ -52,6 +62,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private int _sleepDelay = 3;
     private bool _allowClickSwat = true;
     private bool _reducedMotion;
+    private bool _autoLoadingSpinner = true;
     private bool _allowSleep = true;
     private bool _allowSleepSounds = true;
     private bool _allowScrollRoll = true;
@@ -70,16 +81,13 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private string _skippedVersion = "";
     private bool _startupPromptShown;
 
-    // Dynamic tray menu items
+    // Dynamic tray menu items (compact)
     private readonly ToolStripMenuItem _updateAvailableItem;
     private readonly ToolStripSeparator _updateSeparator;
     private readonly ToolStripMenuItem _activeItem;
-    private readonly ToolStripMenuItem _hideCursorItem;
-    private readonly ToolStripMenuItem _yarnItem;
+    private readonly ToolStripMenuItem _voiceItem;
     private readonly ToolStripMenuItem _soundItem;
     private readonly ToolStripMenuItem _startupItem;
-    private readonly Dictionary<int, ToolStripMenuItem> _volumeItems = new();
-    private readonly Dictionary<double, ToolStripMenuItem> _sizeItems = new();
 
     private static string SettingsPath => Path.Combine(
         OverlayForm.AppDataDir,
@@ -126,38 +134,11 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _activeItem = new ToolStripMenuItem("Кот активен", null, (_, _) => ToggleActive());
         menu.Items.Add(_activeItem);
 
-        _hideCursorItem = new ToolStripMenuItem("Скрывать курсор", null, (_, _) => ToggleHideCursor());
-        menu.Items.Add(_hideCursorItem);
+        _voiceItem = new ToolStripMenuItem("Мяу!", null, (_, _) => _overlay.TriggerMeow());
+        menu.Items.Add(_voiceItem);
 
-        _yarnItem = new ToolStripMenuItem("Клубок пряжи", null, (_, _) => ToggleYarn());
-        menu.Items.Add(_yarnItem);
-
-        menu.Items.Add(new ToolStripMenuItem("Спиннер загрузки", null, (_, _) => _overlay.ToggleLoading()));
-
-        _soundItem = new ToolStripMenuItem("Звуковые эффекты", null, (_, _) => ToggleSound());
+        _soundItem = new ToolStripMenuItem("Звук вкл/выкл", null, (_, _) => ToggleSound());
         menu.Items.Add(_soundItem);
-
-        var volParent = new ToolStripMenuItem("Громкость");
-        foreach (var (label, level) in new[] { ("Выкл (0%)", 0), ("25%", 25), ("50%", 50), ("75%", 75), ("100%", 100) })
-        {
-            int captured = level;
-            var item = new ToolStripMenuItem(label, null, (_, _) => SelectVolume(captured));
-            volParent.DropDownItems.Add(item);
-            _volumeItems[level] = item;
-        }
-        menu.Items.Add(volParent);
-
-        menu.Items.Add(new ToolStripMenuItem("Мяу!", null, (_, _) => _overlay.TriggerMeow()));
-
-        var sizeParent = new ToolStripMenuItem("Размер котика");
-        foreach (var (label, scale) in new[] { ("Маленький (0.75×)", 0.75), ("Обычный (1.0×)", 1.0), ("Крупный (1.35×)", 1.35) })
-        {
-            double captured = scale;
-            var item = new ToolStripMenuItem(label, null, (_, _) => SelectSize(captured));
-            sizeParent.DropDownItems.Add(item);
-            _sizeItems[scale] = item;
-        }
-        menu.Items.Add(sizeParent);
 
         menu.Items.Add(new ToolStripSeparator());
 
@@ -239,12 +220,20 @@ internal sealed class CatCursorAppContext : ApplicationContext
             }
         };
         _periodicUpdateTimer.Start();
+
+        // System wait-cursor monitor for automatic head spinner
+        _waitCursorHandle = LoadCursor(IntPtr.Zero, IDC_WAIT);
+        _appStartingCursorHandle = LoadCursor(IntPtr.Zero, IDC_APPSTARTING);
+        _waitCursorTimer = new System.Windows.Forms.Timer { Interval = 150 };
+        _waitCursorTimer.Tick += (_, _) => PollSystemWaitCursor();
+        _waitCursorTimer.Start();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            _waitCursorTimer.Dispose();
             _initialUpdateTimer.Dispose();
             _periodicUpdateTimer.Dispose();
             _firstRunTimer?.Dispose();
@@ -267,8 +256,12 @@ internal sealed class CatCursorAppContext : ApplicationContext
     {
         if (_settingsForm == null || _settingsForm.IsDisposed)
         {
-            _settingsForm = new SettingsForm();
+            _settingsForm = new SettingsForm(_uiTheme);
             _settingsForm.ActionReceived += OnSettingsAction;
+        }
+        else
+        {
+            _settingsForm.ApplyTheme(_uiTheme);
         }
         PushSettingsState();
         _settingsForm.PushUpdateState(_updater.State);
@@ -283,6 +276,8 @@ internal sealed class CatCursorAppContext : ApplicationContext
         {
             version = _updater.CurrentVersion,
             platform = "windows",
+            uiTheme = _uiTheme,
+            petType = _petType,
             isEnabled = _isEnabled,
             catScale = _catScale,
             catOpacity = _catOpacity,
@@ -294,6 +289,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
             sleepDelay = _sleepDelay,
             allowClickSwat = _allowClickSwat,
             reducedMotion = _reducedMotion,
+            autoLoadingSpinner = _autoLoadingSpinner,
             soundEnabled = _soundEnabled,
             volume = _volume,
             allowSleep = _allowSleep,
@@ -392,6 +388,27 @@ internal sealed class CatCursorAppContext : ApplicationContext
     {
         switch (key)
         {
+            case "uiTheme":
+                if (val.ValueKind == JsonValueKind.String)
+                {
+                    string raw = val.GetString() ?? "system";
+                    _uiTheme = raw is "dark" or "light" ? raw : "system";
+                    _settingsForm?.ApplyTheme(_uiTheme);
+                    SavePreferences();
+                }
+                break;
+
+            case "petType":
+                if (val.ValueKind == JsonValueKind.String)
+                {
+                    string raw = val.GetString() ?? "cat";
+                    _petType = raw == "macaw" ? "macaw" : "cat";
+                    PushConfigToOverlay();
+                    SavePreferences();
+                    RefreshMenuStates();
+                }
+                break;
+
             case "isEnabled":
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -555,6 +572,19 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 }
                 break;
 
+            case "autoLoadingSpinner":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _autoLoadingSpinner = val.GetBoolean();
+                    if (!_autoLoadingSpinner && _lastSystemLoading)
+                    {
+                        _lastSystemLoading = false;
+                        _overlay.SetSystemLoading(false);
+                    }
+                    SavePreferences();
+                }
+                break;
+
             case "santaHat":
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -668,6 +698,8 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
     private void ResetSettings()
     {
+        _uiTheme = "system";
+        _petType = "cat";
         _isEnabled = true;
         _hideCursor = false;
         _soundEnabled = true;
@@ -681,6 +713,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _sleepDelay = 3;
         _allowClickSwat = true;
         _reducedMotion = false;
+        _autoLoadingSpinner = true;
         _allowSleep = true;
         _allowSleepSounds = true;
         _allowScrollRoll = true;
@@ -700,6 +733,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
         _cursorHider.SetHidden(false);
         _overlay.Show();
+        _settingsForm?.ApplyTheme(_uiTheme);
         ApplySettingsToOverlay();
         SavePreferences();
         RefreshMenuStates();
@@ -752,6 +786,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
     {
         _overlay.SetConfig(new
         {
+            petType = _petType,
             allowSleep = _allowSleep,
             allowSleepSounds = _allowSleepSounds,
             allowScrollRoll = _allowScrollRoll,
@@ -789,23 +824,36 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
     private void RefreshMenuStates()
     {
+        bool isMacaw = _petType == "macaw";
+        _activeItem.Text = isMacaw ? "Попугай активен" : "Кот активен";
+        _voiceItem.Text = isMacaw ? "Чирик!" : "Мяу!";
         _activeItem.Checked = _isEnabled;
-        _hideCursorItem.Checked = _hideCursor;
-        _yarnItem.Checked = _yarnVisible;
         _soundItem.Checked = _soundEnabled && _volume > 0;
-
-        int effectiveVol = _soundEnabled ? _volume : 0;
-        foreach (var (lvl, item) in _volumeItems)
-        {
-            item.Checked = lvl == effectiveVol;
-        }
-
-        foreach (var (scale, item) in _sizeItems)
-        {
-            item.Checked = Math.Abs(scale - _catScale) < 0.05;
-        }
-
         _startupItem.Checked = IsLaunchAtStartupEnabled();
+    }
+
+    private void PollSystemWaitCursor()
+    {
+        if (!_isEnabled || !_autoLoadingSpinner)
+        {
+            if (_lastSystemLoading)
+            {
+                _lastSystemLoading = false;
+                _overlay.SetSystemLoading(false);
+            }
+            return;
+        }
+
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        bool isWaiting = GetCursorInfo(ref ci)
+            && (ci.flags & CURSOR_SHOWING) != 0
+            && (ci.hCursor == _waitCursorHandle || ci.hCursor == _appStartingCursorHandle);
+
+        if (isWaiting != _lastSystemLoading)
+        {
+            _lastSystemLoading = isWaiting;
+            _overlay.SetSystemLoading(isWaiting);
+        }
     }
 
     private void SetEnabled(bool enabled)
@@ -820,6 +868,11 @@ internal sealed class CatCursorAppContext : ApplicationContext
         }
         else
         {
+            if (_lastSystemLoading)
+            {
+                _lastSystemLoading = false;
+                _overlay.SetSystemLoading(false);
+            }
             _cursorHider.SetHidden(false);
             _overlay.Hide();
         }
@@ -829,26 +882,6 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
     private void ToggleActive() => SetEnabled(!_isEnabled);
 
-    private void ToggleHideCursor()
-    {
-        _hideCursor = !_hideCursor;
-        bool activeHide = _hideCursor && _isEnabled;
-        _cursorHider.SetHidden(activeHide);
-        _overlay.SetHideCursor(activeHide);
-        SavePreferences();
-        RefreshMenuStates();
-        PushSettingsState();
-    }
-
-    private void ToggleYarn()
-    {
-        _yarnVisible = !_yarnVisible;
-        _overlay.SetYarn(_yarnVisible);
-        SavePreferences();
-        RefreshMenuStates();
-        PushSettingsState();
-    }
-
     private void ToggleSound()
     {
         _soundEnabled = !_soundEnabled;
@@ -856,27 +889,6 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _overlay.SetVolume(_volume);
         _overlay.SetSound(_soundEnabled && _volume > 0);
         if (_soundEnabled) _overlay.TriggerMeow();
-        SavePreferences();
-        RefreshMenuStates();
-        PushSettingsState();
-    }
-
-    private void SelectVolume(int level)
-    {
-        _volume = level;
-        _soundEnabled = level > 0;
-        _overlay.SetVolume(_volume);
-        _overlay.SetSound(_soundEnabled);
-        if (_soundEnabled) _overlay.TriggerMeow();
-        SavePreferences();
-        RefreshMenuStates();
-        PushSettingsState();
-    }
-
-    private void SelectSize(double scale)
-    {
-        _catScale = scale;
-        _overlay.SetScale(_catScale);
         SavePreferences();
         RefreshMenuStates();
         PushSettingsState();
@@ -930,6 +942,8 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
     private sealed class SettingsModel
     {
+        public string UiTheme { get; set; } = "system";
+        public string PetType { get; set; } = "cat";
         public bool SoundEnabled { get; set; } = true;
         public int Volume { get; set; } = 60;
         public bool HideCursor { get; set; }
@@ -942,6 +956,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         public int SleepDelay { get; set; } = 3;
         public bool AllowClickSwat { get; set; } = true;
         public bool ReducedMotion { get; set; }
+        public bool AutoLoadingSpinner { get; set; } = true;
         public bool AllowSleep { get; set; } = true;
         public bool AllowSleepSounds { get; set; } = true;
         public bool AllowScrollRoll { get; set; } = true;
@@ -968,6 +983,8 @@ internal sealed class CatCursorAppContext : ApplicationContext
             if (!File.Exists(SettingsPath)) return;
             var model = JsonSerializer.Deserialize<SettingsModel>(File.ReadAllText(SettingsPath));
             if (model == null) return;
+            _uiTheme = model.UiTheme is "dark" or "light" ? model.UiTheme : "system";
+            _petType = model.PetType == "macaw" ? "macaw" : "cat";
             _soundEnabled = model.SoundEnabled;
             _volume = Math.Clamp(model.Volume, 0, 100);
             _hideCursor = model.HideCursor;
@@ -980,6 +997,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
             _sleepDelay = Math.Clamp(model.SleepDelay, 2, 60);
             _allowClickSwat = model.AllowClickSwat;
             _reducedMotion = model.ReducedMotion;
+            _autoLoadingSpinner = model.AutoLoadingSpinner;
             _allowSleep = model.AllowSleep;
             _allowSleepSounds = model.AllowSleepSounds;
             _allowScrollRoll = model.AllowScrollRoll;
@@ -1011,6 +1029,8 @@ internal sealed class CatCursorAppContext : ApplicationContext
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var model = new SettingsModel
             {
+                UiTheme = _uiTheme,
+                PetType = _petType,
                 SoundEnabled = _soundEnabled,
                 Volume = _volume,
                 HideCursor = _hideCursor,
@@ -1023,6 +1043,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 SleepDelay = _sleepDelay,
                 AllowClickSwat = _allowClickSwat,
                 ReducedMotion = _reducedMotion,
+                AutoLoadingSpinner = _autoLoadingSpinner,
                 AllowSleep = _allowSleep,
                 AllowSleepSounds = _allowSleepSounds,
                 AllowScrollRoll = _allowScrollRoll,
@@ -1047,4 +1068,27 @@ internal sealed class CatCursorAppContext : ApplicationContext
         {
         }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int x;
+        public int y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
 }

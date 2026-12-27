@@ -10,8 +10,8 @@ final class SettingsWindowController: NSObject, WKNavigationDelegate, WKScriptMe
 
     var onAction: ((String, [String: Any]) -> Void)?
 
-    override init() {
-        let rect = NSRect(x: 0, y: 0, width: 860, height: 730)
+    init(initialTheme: String = "system") {
+        let rect = NSRect(x: 0, y: 0, width: 860, height: 760)
         let window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .miniaturizable],
@@ -29,6 +29,7 @@ final class SettingsWindowController: NSObject, WKNavigationDelegate, WKScriptMe
 
         let webView = WKWebView(frame: rect, configuration: config)
         webView.autoresizingMask = [.width, .height]
+        webView.setValue(false, forKey: "drawsBackground")
 
         self.window = window
         self.webView = webView
@@ -40,7 +41,24 @@ final class SettingsWindowController: NSObject, WKNavigationDelegate, WKScriptMe
         window.delegate = self
         window.contentView = webView
 
+        applyTheme(initialTheme)
         loadSettingsHTML()
+    }
+
+    func applyTheme(_ theme: String) {
+        DispatchQueue.main.async {
+            switch theme {
+            case "dark":
+                self.window.appearance = NSAppearance(named: .darkAqua)
+                self.window.backgroundColor = NSColor(srgbRed: 0.078, green: 0.078, blue: 0.086, alpha: 1.0)
+            case "light":
+                self.window.appearance = NSAppearance(named: .aqua)
+                self.window.backgroundColor = NSColor(srgbRed: 0.918, green: 0.918, blue: 0.918, alpha: 1.0)
+            default:
+                self.window.appearance = nil
+                self.window.backgroundColor = .windowBackgroundColor
+            }
+        }
     }
 
     private func loadSettingsHTML() {

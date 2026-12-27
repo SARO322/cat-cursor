@@ -5,6 +5,24 @@
 
   const el = {
     version: $('app-version'),
+    badgeCat: $('badge-cat'),
+    badgeMacaw: $('badge-macaw'),
+    brandSub: $('brand-sub'),
+    petBtns: Array.from(document.querySelectorAll('[data-pet]')),
+    labelScale: $('label-scale'),
+    descHideCursor: $('desc-hide-cursor'),
+    descRipples: $('desc-ripples'),
+    descSound: $('desc-sound'),
+    descSleepSounds: $('desc-sleep-sounds'),
+    descSleep: $('desc-sleep'),
+    descClick: $('desc-click'),
+    titleScroll: $('title-scroll'),
+    descScroll: $('desc-scroll'),
+    descShake: $('desc-shake'),
+    descReduced: $('desc-reduced'),
+    earHatsRow: $('ear-hats-row'),
+    descEarHats: $('desc-ear-hats'),
+    themeBtns: Array.from(document.querySelectorAll('[data-theme-opt]')),
     enabled: $('opt-enabled'),
     activeLabel: $('active-label'),
     startupBanner: $('startup-banner'),
@@ -48,6 +66,7 @@
     allowScroll: $('opt-allow-scroll'),
     allowShake: $('opt-allow-shake'),
     reducedMotion: $('opt-reduced-motion'),
+    autoLoading: $('opt-auto-loading'),
 
     sound: $('opt-sound'),
     volume: $('opt-volume'),
@@ -83,6 +102,8 @@
   let state = {
     version: '1.3.0',
     platform: 'browser',
+    uiTheme: 'system',
+    petType: 'cat',
     isEnabled: true,
     catScale: 1.0,
     catOpacity: 100,
@@ -94,6 +115,7 @@
     sleepDelay: 3,
     allowClickSwat: true,
     reducedMotion: false,
+    autoLoadingSpinner: true,
     soundEnabled: true,
     volume: 60,
     allowSleep: true,
@@ -159,8 +181,48 @@
     return clean.length > 260 ? clean.slice(0, 257) + '…' : clean;
   }
 
+  function applyTheme(raw) {
+    const theme = raw === 'dark' || raw === 'light' ? raw : 'system';
+    document.documentElement.setAttribute('data-theme', theme);
+    el.themeBtns.forEach((btn) => {
+      const isActive = btn.getAttribute('data-theme-opt') === theme;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+    });
+  }
+
   function renderState() {
     el.version.textContent = 'v' + String(state.version || '1.3.0').replace(/^v/i, '');
+    applyTheme(state.uiTheme);
+
+    const isMacaw = state.petType === 'macaw';
+    if (el.badgeCat) el.badgeCat.toggleAttribute('hidden', isMacaw);
+    if (el.badgeMacaw) el.badgeMacaw.toggleAttribute('hidden', !isMacaw);
+    if (el.brandSub) el.brandSub.textContent = isMacaw ? 'Синий ара-курсор' : 'Чёрный кот-курсор';
+    el.petBtns.forEach((btn) => {
+      const active = btn.getAttribute('data-pet') === (isMacaw ? 'macaw' : 'cat');
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+
+    // Dynamic pet-specific labels & descriptions
+    if (el.labelScale) el.labelScale.textContent = isMacaw ? 'Размер попугая' : 'Размер котика';
+    if (el.descHideCursor) el.descHideCursor.textContent = isMacaw ? 'Точка-прицел, когда курсор далеко от попугая' : 'Точка-прицел, когда курсор далеко от кота';
+    if (el.descRipples) el.descRipples.textContent = isMacaw ? 'Мягкая волна на экране при клевке или взмахе крыльев' : 'Мягкая волна на экране при шлепке лапкой';
+    if (el.descSound) el.descSound.textContent = isMacaw ? 'Чириканье ары, стук клюва, крылья и курлыканье' : 'Мяуканье, шлепки лап, мурчание и кувырки';
+    if (el.descSleepSounds) el.descSleepSounds.textContent = isMacaw ? 'Тихое сонное курлыканье и посапывание во сне' : 'Тихие сонные мяу и мурчание во сне';
+    if (el.descSleep) el.descSleep.textContent = isMacaw ? 'Попугай нахохливается и прячет клюв под крыло' : 'Кот садится и засыпает без движения';
+    if (el.descClick) el.descClick.textContent = isMacaw ? 'Клевки на ЛКМ/ПКМ и взмах крыльями на СКМ' : 'Шлепки лапкой по левому, правому и среднему клику';
+    if (el.titleScroll) el.titleScroll.textContent = isMacaw ? 'Воздушная бочка при прокрутке' : 'Кувырок при прокрутке';
+    if (el.descScroll) el.descScroll.textContent = isMacaw ? 'Взлетает и крутит бочку в воздухе при скролле' : 'Сворачивается в клубок при скролле колёсиком';
+    if (el.descShake) el.descShake.textContent = isMacaw ? 'Курлыканье при поглаживании, обморок со звёздочками при тряске' : 'Мурчание при поглаживании, звёздочки при тряске';
+    if (el.descReduced) el.descReduced.textContent = isMacaw ? 'Мягкие анимации без полётов, прыжков и вращений' : 'Мягкие анимации без бега, прыжков и вращений';
+    if (el.btnTestMeow) el.btnTestMeow.textContent = isMacaw ? 'Чирик!' : 'Мяу!';
+    if (el.btnActionMeow) el.btnActionMeow.textContent = isMacaw ? 'Чирикнуть' : 'Мяукнуть';
+    if (el.earHatsRow) el.earHatsRow.classList.toggle('disabled', isMacaw);
+    if (el.earHats) el.earHats.disabled = isMacaw;
+    if (el.descEarHats) el.descEarHats.textContent = isMacaw ? 'Доступно только для котика' : 'Две крошечные шапочки на каждое ушко';
+
     el.enabled.checked = !!state.isEnabled;
     el.activeLabel.textContent = state.isEnabled ? 'Активен' : 'Пауза';
 
@@ -217,6 +279,7 @@
     el.allowScroll.checked = !!state.allowScrollRoll;
     el.allowShake.checked = !!state.allowShake;
     el.reducedMotion.checked = !!state.reducedMotion;
+    el.autoLoading.checked = state.autoLoadingSpinner !== false;
 
     // Sound
     el.sound.checked = !!state.soundEnabled;
@@ -334,6 +397,20 @@
   }
 
   // Bind UI events
+  el.petBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-pet') === 'macaw' ? 'macaw' : 'cat';
+      updateSetting('petType', next);
+    });
+  });
+
+  el.themeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-theme-opt') || 'system';
+      updateSetting('uiTheme', next);
+    });
+  });
+
   el.enabled.addEventListener('change', () => updateSetting('isEnabled', el.enabled.checked));
 
   el.scale.addEventListener('input', () => updateSetting('catScale', parseFloat(el.scale.value)));
@@ -370,6 +447,7 @@
   el.allowScroll.addEventListener('change', () => updateSetting('allowScrollRoll', el.allowScroll.checked));
   el.allowShake.addEventListener('change', () => updateSetting('allowShake', el.allowShake.checked));
   el.reducedMotion.addEventListener('change', () => updateSetting('reducedMotion', el.reducedMotion.checked));
+  el.autoLoading.addEventListener('change', () => updateSetting('autoLoadingSpinner', el.autoLoading.checked));
 
   el.sound.addEventListener('change', () => updateSetting('soundEnabled', el.sound.checked));
   el.volume.addEventListener('input', () => updateSetting('volume', parseInt(el.volume.value, 10)));

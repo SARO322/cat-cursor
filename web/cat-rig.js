@@ -29,7 +29,10 @@
       legFR: { x: -10, y: 0, z: 17, curl: 0 },
       legBL: { x: 10, y: 0, z: -17, curl: 0 },
       legBR: { x: -10, y: 0, z: -17, curl: 0 },
-      tail: { lift: 35 * DEG, side: 0, curlUp: 40 * DEG, curlSide: 0, wave: 0, phase: 0, ground: 1 },
+      tail: { lift: 35 * DEG, side: 0, curlUp: 40 * DEG, curlSide: 0, wave: 0, phase: 0, ground: 1, fan: 0 },
+      wingL: { flap: 0, spread: 0, fold: 1, sweep: 0 },
+      wingR: { flap: 0, spread: 0, fold: 1, sweep: 0 },
+      fluff: { amount: 0 },
       eyes: { open: 1, lookX: 0, lookY: 0, happy: 0, dizzy: 0, phase: 0 },
       mouth: { open: 0 },
       spinner: { alpha: 0, phase: 0 },
@@ -1590,6 +1593,11 @@
     E: [6.6, [[6.3, 0.2], [0.5, 0], [0, 9.8], [6.6, 10.1]], [[-0.3, 5.1], [5.3, 4.6]]],
     O: [9.4, [[5.4, -0.2], [1.5, 0.9], [-0.1, 5.2], [1.8, 9.4], [5.2, 10.1], [8.8, 8], [9.3, 4], [7.3, 0.6], [4, 0.1]]],
     W: [12, [[0, -0.2], [2.8, 10.1], [6, 2.6], [8.9, 9.8], [12.1, -0.6]]],
+    C: [7.4, [[7.1, 1.4], [4.2, 0], [1.2, 1.6], [0, 5.1], [1.4, 8.7], [4.6, 10.1], [7.3, 8.6]]],
+    H: [7.8, [[0.4, 0], [0.2, 10.1]], [[7.4, 0], [7.2, 10.1]], [[0.3, 5.0], [7.3, 4.8]]],
+    I: [3.2, [[1.6, 0.1], [1.5, 10.0]]],
+    R: [7.4, [[0.4, 10.1], [0.4, 0.1], [5.2, 0.1], [6.8, 2.1], [5.4, 4.9], [0.4, 5.1]], [[3.8, 5.0], [7.1, 10.1]]],
+    P: [7.2, [[0.4, 10.1], [0.4, 0.1], [5.1, 0.1], [6.8, 2.2], [5.2, 5.2], [0.4, 5.3]]],
     '!': [1.2, [[0.9, -0.9], [0.4, 6.3]], [[0.1, 9.7], [0.4, 10]]],
   };
   const LETTER_TILT = [[-7, 0.7], [4, -0.8], [-3, 0.5], [6, -0.3], [9, -0.9]];
@@ -1625,7 +1633,7 @@
   function drawMeowBubble(ctx, skel, fx, opts, baseAlpha) {
     const loud = fx.loud == null ? 1 : clamp(fx.loud, 0, 1);
     const amt = clamp(fx.meow, 0, 1);
-    const text = 'MEOW' + (loud > 0.5 ? '!' : '');
+    const text = (opts.bubbleWord || 'MEOW') + (loud > 0.5 ? '!' : '');
     const kern = 3.1;
     const boil = (fx.boil || 0) * 31;
     const sc = mix(0.72, 1, loud) * mix(0.35, 1, amt);
@@ -1884,19 +1892,21 @@
       }
     }
 
-    // Paw swat radial impact bursts
+    // Paw swat / Macaw beak peck radial impact bursts
     const fwd3 = skel._.F.dir(V3(0, 0, 1));
     const impL = fx.impactL || 0;
     const impR = fx.impactR || 0;
     const both = impL > 0.01 && impR > 0.01;
     if (fwd3.z > 0.1 ? isFront : isBack) {
+      const useBeak = !both && !!skel.beakTip;
       const list = both
-        ? [[max(impL, impR), lerp3(skel.legFL.foot, skel.legFR.foot, 0.5)]]
-        : [[impL, skel.legFL.foot], [impR, skel.legFR.foot]];
-      for (const [amt, footPt] of list) {
+        ? [[max(impL, impR), lerp3(skel.legFL.foot, skel.legFR.foot, 0.5), pose.root.y]]
+        : useBeak
+          ? [[max(impL, impR), skel.beakTip, skel.beakTip.y]]
+          : [[impL, skel.legFL.foot, pose.root.y], [impR, skel.legFR.foot, pose.root.y]];
+      for (const [amt, hitPt, hitY] of list) {
         if (amt < 0.01) continue;
-        const floorY = pose.root.y;
-        const r0 = (both ? 17 : 11) + (1 - amt) * 7;
+        const r0 = (both ? 17 : useBeak ? 8 : 11) + (1 - amt) * 7;
         const rayLen = (3 + 5 * amt) * (both ? 1.15 : 1);
         const baseAng = atan2(fwd3.x, fwd3.z);
         ctx.globalAlpha = baseAlpha * clamp(amt * 1.8, 0, 1);
@@ -1907,8 +1917,8 @@
             const ang = baseAng + k * 0.62;
             const lenK = k & 1 ? 0.6 : 1;
             const sa = sin(ang), ca = cos(ang);
-            ctx.moveTo(footPt.x + sa * r0, (footPt.z + ca * r0) * SE - floorY * CE);
-            ctx.lineTo(footPt.x + sa * (r0 + rayLen * lenK), (footPt.z + ca * (r0 + rayLen * lenK)) * SE - floorY * CE);
+            ctx.moveTo(hitPt.x + sa * r0, (hitPt.z + ca * r0) * SE - hitY * CE);
+            ctx.lineTo(hitPt.x + sa * (r0 + rayLen * lenK), (hitPt.z + ca * (r0 + rayLen * lenK)) * SE - hitY * CE);
           }
           ctx.strokeStyle = pass ? '#2b2b2b' : COLORS.sticker;
           ctx.lineWidth = pass ? 2 : 4.4;

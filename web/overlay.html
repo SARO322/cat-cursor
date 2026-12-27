@@ -10,6 +10,8 @@
   <canvas id="overlay-canvas"></canvas>
   <script src="cat-rig.js"></script>
   <script src="cat-clips.js"></script>
+  <script src="macaw-rig.js"></script>
+  <script src="macaw-clips.js"></script>
   <script src="cat-audio.js"></script>
   <script src="cat-engine.js"></script>
   <script>
@@ -34,6 +36,7 @@
       let ctx = setupCanvas();
 
       let enabled = true;
+      let petType = 'cat';
       let userScale = 1.0;
       let catOpacity = 100;
       let hideCursor = false;
@@ -58,6 +61,7 @@
       let toyDragTime = 0;
       const heldByCat = new WeakSet();
       let loadingRemaining = 0;
+      let systemLoading = false;
       let hotspotAlpha = 0;
       let hasPointer = false;
       let prevFootprint = null;
@@ -205,7 +209,7 @@
 
         if (loadingRemaining > 0) {
           loadingRemaining = Math.max(0, loadingRemaining - dt);
-          if (!loadingRemaining) controller.setLoading(false);
+          if (!loadingRemaining) controller.setLoading(systemLoading);
         }
 
         const snap = (lastSnapshot = controller.update(dt, performance.now()));
@@ -318,7 +322,8 @@
 
         for (const toy of toysBehind) toy.draw(ctx);
 
-        CatRig.draw(ctx, snap.pose, {
+        const activeRig = petType === 'macaw' && window.MacawRig ? window.MacawRig : CatRig;
+        activeRig.draw(ctx, snap.pose, {
           x: snap.x,
           y: snap.y,
           scale: snap.scale,
@@ -413,7 +418,14 @@
         },
         toggleLoading() {
           loadingRemaining = loadingRemaining > 0 ? 0 : 4.0;
-          controller.setLoading(loadingRemaining > 0);
+          controller.setLoading(systemLoading || loadingRemaining > 0);
+        },
+        setSystemLoading(active) {
+          systemLoading = !!active;
+          controller.setLoading(systemLoading || loadingRemaining > 0);
+        },
+        recoverAudio() {
+          audio.recoverAfterWake();
         },
         meow() {
           audio.unlock();
@@ -424,6 +436,14 @@
         },
         setConfig(cfg) {
           if (cfg && typeof cfg === 'object') {
+            if (cfg.petType !== undefined) {
+              const nextPet = cfg.petType === 'macaw' ? 'macaw' : 'cat';
+              if (nextPet !== petType) {
+                petType = nextPet;
+                controller.setPetType(petType);
+                audio.setPetType(petType);
+              }
+            }
             if (cfg.catOpacity !== undefined && Number.isFinite(+cfg.catOpacity)) {
               catOpacity = Math.max(30, Math.min(100, Math.round(+cfg.catOpacity)));
               canvas.style.opacity = String(catOpacity / 100);

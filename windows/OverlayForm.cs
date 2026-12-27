@@ -354,6 +354,9 @@ public sealed class OverlayForm : Form
     public void ToggleLoading() =>
         RunJS("window.CatBridge && window.CatBridge.toggleLoading();");
 
+    public void SetSystemLoading(bool loading) =>
+        RunJS($"window.CatBridge && window.CatBridge.setSystemLoading({(loading ? "true" : "false")});");
+
     public void TriggerMeow() =>
         RunJS("window.CatBridge && window.CatBridge.meow();");
 
