@@ -1028,3 +1028,67 @@ nav .slim {
     transition: none !important;
   }
 }
+
+/* Holiday Popover Menu in Playground Header */
+.holiday-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.holiday-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 248px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: var(--paper, #f6f6f3);
+  border: 1px solid rgba(5, 5, 5, 0.12);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--ink, #050505);
+}
+
+.holiday-panel[hidden] {
+  display: none;
+}
+
+.holiday-panel-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text, #5a5a57);
+  margin-bottom: 2px;
+}
+
+.holiday-panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  line-height: 1.25;
+}
+
+.holiday-panel label.sub {
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--text, #5a5a57);
+}
+
+.holiday-panel label.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.holiday-panel hr {
+  border: 0;
+  border-top: 1px solid rgba(5, 5, 5, 0.08);
+  margin: 2px 0;
+}

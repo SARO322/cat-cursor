@@ -20,6 +20,9 @@
       const CatRig = window.CatRig;
       const CatController = window.CatController;
       const YarnBall = window.YarnBall;
+      const OrnamentBall = window.OrnamentBall;
+      const SnowballToy = window.SnowballToy;
+      const HolidayEffects = window.HolidayEffects;
       const CatAudio = window.CatAudio;
 
       const TAU = Math.PI * 2;
@@ -36,15 +39,32 @@
       let hideCursor = false;
       let showClickRipples = true;
       let yarnVisible = false;
-      let draggingYarn = false;
-      let yarnDragTime = 0;
-      let yarnHeldByCat = false;
+      let ornamentVisible = false;
+      let snowballVisible = false;
+      let snowballGrow = false;
+      let snowEffects = false;
+      let sleepSnowfall = false;
+      let holidaySounds = false;
+      const accessories = {
+        santaHat: false,
+        earHats: false,
+        reindeerAntlers: false,
+        festiveScarf: false,
+      };
+      const holidayState = CatRig.createHolidayState();
+      const holidayFx = HolidayEffects.create();
+
+      let draggedToy = null;
+      let toyDragTime = 0;
+      const heldByCat = new WeakSet();
       let loadingRemaining = 0;
       let hotspotAlpha = 0;
       let hasPointer = false;
       let prevFootprint = null;
+      let prevCatScreen = null;
       let currentState = 'idle';
       let lastSnapshot = null;
+      let bellAccum = 0;
       const ripples = [];
 
       function setupCanvas() {
@@ -68,51 +88,75 @@
       controller.setBounds(width, height);
 
       const yarn = YarnBall.create();
-      yarn.bounds(0, width, 32, height - 24, userScale * 1.15, true);
+      const ornament = OrnamentBall.create();
+      const snowball = SnowballToy.create();
+      const allToys = [yarn, ornament, snowball];
+      const isToyVisible = (t) =>
+        t === yarn ? yarnVisible : t === ornament ? ornamentVisible : snowballVisible;
 
-      const audio = CatAudio.create({ volume: 60, muted: false });
+      const updateToyBounds = (reset) => {
+        yarn.bounds(0, width, 32, height - 24, userScale * 1.15, reset);
+        ornament.bounds(0, width, 32, height - 24, userScale * 1.15, reset);
+        snowball.bounds(0, width, 32, height - 24, userScale * 1.15, reset);
+      };
+      updateToyBounds(true);
+
+      const audio = CatAudio.create({ volume: 60, muted: false, holidaySounds: false });
 
       controller.on('state', (e) => {
         currentState = e.state;
         audio.change(e.state, e.prev);
+        if (accessories.festiveScarf && holidaySounds && (e.state === 'run' || e.state === 'roll' || e.state === 'spinFall')) {
+          audio.bell(e.state === 'roll' ? 1.05 : 0.88);
+          bellAccum = 0;
+        }
       });
       controller.on('meow', (e) => audio.meow(e.loud, e.sleepy));
       controller.on('hit', ({ side, x, y }) => {
         audio.paw(side);
         const sc = effectiveScale();
         if (showClickRipples) {
-          ripples.push({ x, y, t: 0, s: side === 'both' ? sc * 1.4 : sc });
+          ripples.push({ x, y, t: 0, s: side === 'both' ? sc * 1.4 : sc, snow: snowEffects });
+          if (snowEffects) {
+            holidayFx.emitClickSnow(x, y, sc, side === 'both');
+          }
         }
 
-        if (!yarnVisible) return;
-        const b = yarn.b;
         const yaw = lastSnapshot ? lastSnapshot.pose.root.yaw : -Math.PI / 4;
-        const dx = b.x - x;
-        const dz = b.z - y / SE;
-        const dist = Math.hypot(dx, dz);
-        if (dist > b.r + 26 * sc) return;
+        for (const toy of allToys) {
+          if (!isToyVisible(toy)) continue;
+          const b = toy.b;
+          const dx = b.x - x;
+          const dz = b.z - y / SE;
+          const dist = Math.hypot(dx, dz);
+          if (dist > b.r + 26 * sc) continue;
 
-        const bias = side === 'both' ? 0 : side === 'left' ? -0.22 : 0.22;
-        const ang = yaw + bias;
-        const pushOut = dist > 4 ? 0.45 / dist : 0;
-        const lx = Math.sin(ang) + dx * pushOut;
-        const lz = Math.cos(ang) + dz * pushOut;
-        const lNorm = Math.hypot(lx, lz) || 1;
-        const impulse = (760 + 160 * sc) * (side === 'both' ? 1.4 : 1);
-        b.vx *= 0.2;
-        b.vz *= 0.2;
-        yarn.push((lx / lNorm) * impulse, (lz / lNorm) * impulse, 210);
+          const bias = side === 'both' ? 0 : side === 'left' ? -0.22 : 0.22;
+          const ang = yaw + bias;
+          const pushOut = dist > 4 ? 0.45 / dist : 0;
+          const lx = Math.sin(ang) + dx * pushOut;
+          const lz = Math.cos(ang) + dz * pushOut;
+          const lNorm = Math.hypot(lx, lz) || 1;
+          const impulse = (760 + 160 * sc) * (side === 'both' ? 1.4 : 1);
+          b.vx *= 0.2;
+          b.vz *= 0.2;
+          toy.push((lx / lNorm) * impulse, (lz / lNorm) * impulse, 210, side === 'both');
+
+          if (holidaySounds) {
+            if (toy === ornament) audio.ornament(side === 'both' ? 1.2 : 0.95);
+            else if (toy === snowball) audio.snow(side === 'both' ? 1.25 : 0.95);
+          }
+        }
       });
 
       window.addEventListener('resize', () => {
         ctx = setupCanvas();
         controller.setBounds(width, height);
-        yarn.bounds(0, width, 32, height - 24, userScale * 1.15, false);
+        updateToyBounds(false);
       });
 
-      function collideCatWithYarn(snap, dt) {
+      function collideCatWithToys(snap, dt) {
         const sc = snap.scale;
-        const b = yarn.b;
         const yaw = snap.pose.root.yaw;
         const catZ = snap.y / SE;
         const cx = snap.x + Math.sin(yaw) * 6 * sc;
@@ -121,18 +165,29 @@
         const vz = prevFootprint ? (catZ - prevFootprint.z) / dt : 0;
         prevFootprint = { x: snap.x, z: catZ };
 
-        if (b.y > b.r * 1.5) return;
-        const dx = b.x - cx;
-        const dz = b.z - cz;
-        const dist = Math.hypot(dx, dz) || 1;
-        const minDist = 13 * sc + b.r;
-        if (dist >= minDist) return;
+        for (const toy of allToys) {
+          if (!isToyVisible(toy) || toy === draggedToy) continue;
+          const b = toy.b;
+          if (b.y > b.r * 1.5) continue;
+          const dx = b.x - cx;
+          const dz = b.z - cz;
+          const dist = Math.hypot(dx, dz) || 1;
+          const minDist = 13 * sc + b.r;
+          if (dist >= minDist) continue;
 
-        const nx = dx / dist, nz = dz / dist;
-        const relV = (vx - b.vx) * nx + (vz - b.vz) * nz;
-        b.x += nx * (minDist - dist);
-        b.z += nz * (minDist - dist);
-        if (relV > 0) yarn.push(nx * relV * 1.12, nz * relV * 1.12, relV > 500 ? 90 : 0);
+          const nx = dx / dist, nz = dz / dist;
+          const relV = (vx - b.vx) * nx + (vz - b.vz) * nz;
+          b.x += nx * (minDist - dist);
+          b.z += nz * (minDist - dist);
+          if (relV > 0) {
+            toy.push(nx * relV * 1.12, nz * relV * 1.12, relV > 500 ? 90 : 0, false);
+            if (holidaySounds && relV > 65) {
+              const inten = Math.max(0.55, Math.min(1.2, relV / 420));
+              if (toy === ornament) audio.ornament(inten);
+              else if (toy === snowball) audio.snow(inten);
+            }
+          }
+        }
       }
 
       let prevTime = 0;
@@ -156,29 +211,64 @@
         const snap = (lastSnapshot = controller.update(dt, performance.now()));
         audio.frame(currentState, snap.sleepPurr);
 
-        if (yarnVisible) {
-          const b = yarn.b;
-          if (draggingYarn) {
-            yarnDragTime += dt;
+        // Track cat screen velocity for snow trail & jingle bell
+        const catVx = prevCatScreen ? (snap.x - prevCatScreen.x) / dt : 0;
+        const catVy = prevCatScreen ? (snap.y - prevCatScreen.y) / dt : 0;
+        const catSpd = Math.hypot(catVx, catVy);
+        prevCatScreen = { x: snap.x, y: snap.y };
+
+        if (snowEffects && (currentState === 'run' || catSpd > 260)) {
+          holidayFx.emitTrail(snap.x, snap.y, catVx, catVy, snap.scale, dt);
+        }
+        if (sleepSnowfall && (currentState === 'sleep' || currentState === 'lieDown')) {
+          holidayFx.emitSleepSnow(snap.x, snap.y, snap.scale, dt);
+        }
+        if (accessories.festiveScarf && holidaySounds) {
+          if (currentState === 'run' || currentState === 'roll') {
+            bellAccum += dt * (currentState === 'roll' ? 2.6 : 2.1);
+            if (bellAccum >= 1) {
+              bellAccum -= 1;
+              audio.bell(currentState === 'roll' ? 0.95 : 0.82);
+            }
+          } else {
+            bellAccum = Math.min(0.75, bellAccum + dt * 0.5);
+          }
+        }
+        holidayFx.step(dt);
+
+        // Step active toys
+        const anyToyVisible = yarnVisible || ornamentVisible || snowballVisible;
+        if (anyToyVisible) {
+          if (draggedToy && isToyVisible(draggedToy)) {
+            const b = draggedToy.b;
+            toyDragTime += dt;
             const gripW = snap.grip ? snap.grip.g : 0;
             const hx = snap.hotspot.x;
             const hy = snap.hotspot.y + b.r * CE;
-            const followK = Math.max(1 - Math.exp(-dt / 0.035), Math.min(1, yarnDragTime / 0.3));
+            const followK = Math.max(1 - Math.exp(-dt / 0.035), Math.min(1, toyDragTime / 0.3));
             const yaw = snap.pose.root.yaw;
             const gx = snap.grip ? snap.grip.x + Math.sin(yaw) * b.r * 0.85 : 0;
             const gy = snap.grip ? snap.grip.y + Math.cos(yaw) * b.r * 0.85 * SE : 0;
             const tx = hx + (gx - hx) * gripW;
             const ty = hy + (gy - hy) * gripW;
-            yarn.carry(b.x + (tx - b.x) * followK, b.z + (ty / SE - b.z) * followK, dt);
+            draggedToy.carry(b.x + (tx - b.x) * followK, b.z + (ty / SE - b.z) * followK, dt);
             prevFootprint = null;
-          } else {
-            collideCatWithYarn(snap, dt);
           }
-          yarnHeldByCat =
-            (draggingYarn && !!snap.grip) ||
-            (yarnHeldByCat && !!snap.grip) ||
-            (yarnHeldByCat && Math.hypot(b.x - snap.x, b.z - snap.y / SE) < 30 * snap.scale + b.r);
-          yarn.step(dt, draggingYarn);
+          collideCatWithToys(snap, dt);
+
+          for (const toy of allToys) {
+            if (!isToyVisible(toy)) continue;
+            const b = toy.b;
+            const isDragged = toy === draggedToy;
+            const wasHeld = heldByCat.has(toy);
+            const nowHeld =
+              (isDragged && !!snap.grip) ||
+              (wasHeld && !!snap.grip) ||
+              (wasHeld && Math.hypot(b.x - snap.x, b.z - snap.y / SE) < 30 * snap.scale + b.r);
+            if (nowHeld) heldByCat.add(toy);
+            else heldByCat.delete(toy);
+            toy.step(dt, isDragged);
+          }
         }
 
         for (let i = ripples.length - 1; i >= 0; i--) {
@@ -192,10 +282,10 @@
           const rad = rip.s * (8 + 34 * (1 - Math.pow(1 - u, 3)));
           ctx.beginPath();
           ctx.ellipse(rip.x, rip.y, rad, rad * SE, 0, 0, TAU);
-          ctx.fillStyle = `rgba(0,0,0,${0.07 * (1 - u)})`;
+          ctx.fillStyle = rip.snow ? `rgba(210,235,255,${0.1 * (1 - u)})` : `rgba(0,0,0,${0.07 * (1 - u)})`;
           ctx.fill();
           ctx.lineWidth = 2.5 * (1 - u) + 0.5;
-          ctx.strokeStyle = `rgba(246,246,243,${1 - u})`;
+          ctx.strokeStyle = rip.snow ? `rgba(235,248,255,${1 - u})` : `rgba(246,246,243,${1 - u})`;
           ctx.stroke();
         }
 
@@ -214,22 +304,37 @@
           }
         }
 
-        const yarnInFront = yarnVisible && !yarnHeldByCat && yarn.b.z * SE > snap.y;
-        if (yarnVisible && !yarnInFront) yarn.draw(ctx);
+        // Depth-sort active toys relative to cat
+        const toysBehind = [];
+        const toysInFront = [];
+        for (const toy of allToys) {
+          if (!isToyVisible(toy)) continue;
+          const inFront = !heldByCat.has(toy) && toy.b.z * SE > snap.y;
+          if (inFront) toysInFront.push(toy);
+          else toysBehind.push(toy);
+        }
+        toysBehind.sort((a, b) => a.b.z - b.b.z);
+        toysInFront.sort((a, b) => a.b.z - b.b.z);
+
+        for (const toy of toysBehind) toy.draw(ctx);
 
         CatRig.draw(ctx, snap.pose, {
           x: snap.x,
           y: snap.y,
           scale: snap.scale,
           view: [0, 0, width, height],
+          accessories,
+          holidayState,
+          dt,
         });
 
-        if (yarnInFront) yarn.draw(ctx);
+        for (const toy of toysInFront) toy.draw(ctx);
+        holidayFx.draw(ctx);
       }
 
       requestAnimationFrame(loop);
 
-      // Bridge called from native macOS Swift (InputMonitor & AppDelegate)
+      // Bridge called from native macOS Swift / Windows C#
       window.CatBridge = {
         move(x, y) {
           hasPointer = true;
@@ -239,24 +344,33 @@
           hasPointer = true;
           audio.unlock();
           const now = performance.now();
-          if (button === 0 && yarnVisible && yarn.hitTest(x, y, 'mouse')) {
-            draggingYarn = true;
-            yarnDragTime = 0;
-            controller.pointerMove(x, y, now);
-            controller.grab({ height: (yarn.b.r * 1.45) / effectiveScale(), dy: yarn.b.r * CE });
-            return;
+          if (button === 0) {
+            for (const toy of allToys) {
+              if (isToyVisible(toy) && toy.hitTest(x, y, 'mouse')) {
+                draggedToy = toy;
+                toyDragTime = 0;
+                controller.pointerMove(x, y, now);
+                controller.grab({ height: (toy.b.r * 1.45) / effectiveScale(), dy: toy.b.r * CE });
+                if (holidaySounds) {
+                  if (toy === ornament) audio.ornament(0.85);
+                  else if (toy === snowball) audio.snow(0.85);
+                }
+                return;
+              }
+            }
           }
           const side = button === 2 ? 'right' : button === 1 ? 'both' : 'left';
           controller.press(side, x, y, now);
         },
         up() {
-          if (draggingYarn) {
-            draggingYarn = false;
+          if (draggedToy) {
+            const b = draggedToy.b;
+            draggedToy = null;
             controller.drop();
-            const spd = Math.hypot(yarn.b.vx, yarn.b.vz);
+            const spd = Math.hypot(b.vx, b.vz);
             const k = spd < 60 ? 0 : Math.min(1, 1100 / spd);
-            yarn.b.vx *= k;
-            yarn.b.vz *= k;
+            b.vx *= k;
+            b.vz *= k;
           }
         },
         click(x, y, button) {
@@ -271,7 +385,7 @@
         setScale(scale) {
           userScale = Math.max(0.5, Math.min(2.0, Number(scale) || 1.0));
           controller.setScale(effectiveScale());
-          yarn.bounds(0, width, 32, height - 24, userScale * 1.15, false);
+          updateToyBounds(false);
         },
         setEnabled(val) {
           enabled = !!val;
@@ -292,8 +406,8 @@
           yarnVisible = !!visible;
           if (yarnVisible) {
             yarn.bounds(0, width, 32, height - 24, userScale * 1.15, true);
-          } else if (draggingYarn) {
-            draggingYarn = false;
+          } else if (draggedToy === yarn) {
+            draggedToy = null;
             controller.drop();
           }
         },
@@ -317,6 +431,43 @@
             if (cfg.showClickRipples !== undefined) {
               showClickRipples = !!cfg.showClickRipples;
               if (!showClickRipples) ripples.length = 0;
+            }
+            if (cfg.santaHat !== undefined) accessories.santaHat = !!cfg.santaHat;
+            if (cfg.earHats !== undefined) accessories.earHats = !!cfg.earHats;
+            if (cfg.reindeerAntlers !== undefined) accessories.reindeerAntlers = !!cfg.reindeerAntlers;
+            if (cfg.festiveScarf !== undefined) accessories.festiveScarf = !!cfg.festiveScarf;
+            if (cfg.ornamentVisible !== undefined) {
+              const next = !!cfg.ornamentVisible;
+              if (next !== ornamentVisible) {
+                ornamentVisible = next;
+                if (ornamentVisible) ornament.bounds(0, width, 32, height - 24, userScale * 1.15, true);
+                else if (draggedToy === ornament) { draggedToy = null; controller.drop(); }
+              }
+            }
+            if (cfg.snowballVisible !== undefined) {
+              const next = !!cfg.snowballVisible;
+              if (next !== snowballVisible) {
+                snowballVisible = next;
+                if (snowballVisible) snowball.bounds(0, width, 32, height - 24, userScale * 1.15, true);
+                else if (draggedToy === snowball) { draggedToy = null; controller.drop(); }
+              }
+            }
+            if (cfg.snowballGrow !== undefined) {
+              snowballGrow = !!cfg.snowballGrow;
+              snowball.setGrow(snowballGrow);
+            }
+            if (cfg.snowEffects !== undefined) {
+              snowEffects = !!cfg.snowEffects;
+              if (!snowEffects && !sleepSnowfall) holidayFx.clear();
+            }
+            if (cfg.sleepSnowfall !== undefined) {
+              sleepSnowfall = !!cfg.sleepSnowfall;
+              if (!snowEffects && !sleepSnowfall) holidayFx.clear();
+            }
+            if (cfg.holidaySounds !== undefined) {
+              holidaySounds = !!cfg.holidaySounds;
+              audio.setHolidaySounds(holidaySounds);
+              if (holidaySounds) audio.unlock();
             }
             controller.setConfig(cfg);
           }

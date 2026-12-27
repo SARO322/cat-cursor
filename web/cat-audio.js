@@ -35,6 +35,16 @@
     return buf;
   }
 
+  function createWhiteNoiseBuffer(ctx, seconds = 1.5) {
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buf;
+  }
+
   const MEOW_VARIANTS = [
     // Classic bright "mrr-ee-ow"
     { dur: 0.46, f0: [520, 790, 710, 470], f1: [850, 1650, 1250, 780], f2: [1950, 2650, 2100, 1600], vib: 6.2 },
@@ -62,6 +72,7 @@
     let volume = 50;
     let muted = false;
     let enabled = true;
+    let holidaySounds = !!options.holidaySounds;
 
     try {
       const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
@@ -80,6 +91,7 @@
     let ctx = null;
     let masterGain = null;
     let noiseBuf = null;
+    let whiteNoiseBuf = null;
     let variantIdx = 0;
     let sleepStartedAt = -1e9;
     const lastPlayed = {};
@@ -110,6 +122,7 @@
           masterGain.gain.value = effectiveGain();
           masterGain.connect(ctx.destination);
           noiseBuf = createNoiseBuffer(ctx, 2.2);
+          whiteNoiseBuf = createWhiteNoiseBuffer(ctx, 1.5);
         } catch (_) {
           ctx = null;
           return false;
@@ -358,6 +371,156 @@
       thud.stop(tFlop + 0.2);
     }
 
+    // --- 3b. Holiday Procedural Sounds (Bell, Glass Ornament, Snow Crunch) ---
+    function playBell(intensity = 1) {
+      if (!holidaySounds || !ensureContext() || !throttle('bell', 0.28)) return;
+      const now = ctx.currentTime;
+      const gainScale = clamp(intensity, 0.4, 1.2);
+
+      // Authentic tiny cat-collar jingle bell via inharmonic FM metallic synthesis
+      const strikeBell = (delay, scale) => {
+        const t0 = now + delay;
+        const base = (4300 + Math.random() * 420);
+        const dur = 0.14 + Math.random() * 0.04;
+
+        const carrier = ctx.createOscillator();
+        const mod = ctx.createOscillator();
+        const modGain = ctx.createGain();
+        const out = ctx.createGain();
+        const bp = ctx.createBiquadFilter();
+
+        // Inharmonic ratio (~1.414) creates crisp brass jingle shimmer
+        carrier.type = 'sine';
+        carrier.frequency.setValueAtTime(base, t0);
+        mod.type = 'sine';
+        mod.frequency.setValueAtTime(base * 1.414, t0);
+
+        // High FM index on impact that decays quickly -> metallic "ching" attack, clean airy tail
+        modGain.gain.setValueAtTime(base * 0.95, t0);
+        modGain.gain.exponentialRampToValueAtTime(base * 0.08, t0 + 0.055);
+        modGain.gain.exponentialRampToValueAtTime(1, t0 + dur);
+
+        bp.type = 'bandpass';
+        bp.frequency.value = base * 1.15;
+        bp.Q.value = 1.4;
+
+        out.gain.setValueAtTime(0.0001, t0);
+        out.gain.exponentialRampToValueAtTime(0.11 * scale, t0 + 0.002);
+        out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+        mod.connect(modGain);
+        modGain.connect(carrier.frequency);
+        carrier.connect(bp);
+        bp.connect(out);
+        out.connect(masterGain);
+
+        carrier.start(t0);
+        mod.start(t0);
+        carrier.stop(t0 + dur + 0.02);
+        mod.stop(t0 + dur + 0.02);
+
+        // Secondary shimmer overtone (tiny sphere resonance)
+        const hi = ctx.createOscillator();
+        const hiG = ctx.createGain();
+        hi.type = 'sine';
+        hi.frequency.setValueAtTime(base * 1.82, t0);
+        hiG.gain.setValueAtTime(0.0001, t0);
+        hiG.gain.exponentialRampToValueAtTime(0.042 * scale, t0 + 0.002);
+        hiG.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.72);
+        hi.connect(hiG);
+        hiG.connect(masterGain);
+        hi.start(t0);
+        hi.stop(t0 + dur);
+      };
+
+      // Organic 2-hit collar jingle with slight random timing
+      strikeBell(0, gainScale);
+      if (Math.random() < 0.75) {
+        strikeBell(0.038 + Math.random() * 0.028, gainScale * (0.55 + Math.random() * 0.25));
+      }
+    }
+
+    function playOrnamentChime(intensity = 1) {
+      if (!holidaySounds || !ensureContext() || !throttle('ornament', 0.09)) return;
+      const now = ctx.currentTime;
+      const vary = 0.93 + Math.random() * 0.15;
+      const gainScale = clamp(intensity, 0.5, 1.4);
+      const partials = [
+        [1680 * vary, 0.34, 0.48],
+        [3370 * vary, 0.21, 0.36],
+        [4720 * vary, 0.12, 0.26],
+      ];
+
+      for (const [freq, amp, dur] of partials) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(amp * gainScale, now + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g);
+        g.connect(masterGain);
+        osc.start(now);
+        osc.stop(now + dur + 0.03);
+      }
+
+      // Crisp glass tap transient
+      const tap = ctx.createOscillator();
+      tap.type = 'triangle';
+      tap.frequency.setValueAtTime(4200 * vary, now);
+      tap.frequency.exponentialRampToValueAtTime(1900 * vary, now + 0.025);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.0001, now);
+      tg.gain.exponentialRampToValueAtTime(0.18 * gainScale, now + 0.002);
+      tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      tap.connect(tg);
+      tg.connect(masterGain);
+      tap.start(now);
+      tap.stop(now + 0.035);
+    }
+
+    function playSnowCrunch(intensity = 1) {
+      if (!holidaySounds || !ensureContext() || !throttle('snow', 0.11)) return;
+      const now = ctx.currentTime;
+      const gainScale = clamp(intensity, 0.5, 1.35);
+
+      // Single cohesive soft snow-poof body
+      const poof = ctx.createBufferSource();
+      poof.buffer = noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(560, now);
+      lp.frequency.exponentialRampToValueAtTime(210, now + 0.12);
+      const pg = ctx.createGain();
+      pg.gain.setValueAtTime(0.0001, now);
+      pg.gain.exponentialRampToValueAtTime(0.46 * gainScale, now + 0.015);
+      pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+      poof.connect(lp);
+      lp.connect(pg);
+      pg.connect(masterGain);
+      poof.start(now, Math.random() * 0.9);
+      poof.stop(now + 0.14);
+
+      // Smooth silky snow-brush layer synced at t=now (no staggered crackle)
+      const brush = ctx.createBufferSource();
+      brush.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450 + Math.random() * 200, now);
+      bp.frequency.exponentialRampToValueAtTime(780, now + 0.095);
+      bp.Q.value = 0.85;
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.0001, now);
+      bg.gain.exponentialRampToValueAtTime(0.24 * gainScale, now + 0.016);
+      bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+      brush.connect(bp);
+      bp.connect(bg);
+      bg.connect(masterGain);
+      brush.start(now, Math.random() * 0.9);
+      brush.stop(now + 0.12);
+    }
+
     // --- 4. Continuous Loops: Purr, Roll, Sleep ---
     function setLoop(name, shouldPlay) {
       const existing = activeLoops[name];
@@ -516,9 +679,15 @@
       rub: playRub,
       drop: playDrop,
       fall: playFall,
+      bell: playBell,
+      ornament: playOrnamentChime,
+      snow: playSnowCrunch,
       change: onStateChange,
       frame: onFrame,
       stopAll: stopAllLoops,
+      setHolidaySounds(val) {
+        holidaySounds = !!val;
+      },
       setVolume(val) {
         volume = clamp(Math.round(+val || 0), 0, 100);
         syncMasterGain();

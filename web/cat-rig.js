@@ -1956,6 +1956,645 @@
     drawChain([skel.pelvis, skel.spine, skel.chest, skel.neck, skel.head], '#EAB73C');
   }
 
+  // =========================================================================
+  // 5. 3D Festive Accessories (Analytical Z-Buffer Occlusion via depthAt)
+  // =========================================================================
+  function createHolidayState() {
+    return {
+      hat: { ox: 0, oy: 0, vx: 0, vy: 0, px: null, py: null },
+      scarf: { ox: 0, oy: 0, vx: 0, vy: 0, px: null, py: null },
+    };
+  }
+
+  function stepSpring2D(st, wx, wy, dt, stiffness, damping, maxOff, impulseGain) {
+    if (st.px == null || !(dt > 0)) {
+      st.px = wx;
+      st.py = wy;
+      return;
+    }
+    const cdt = min(dt, 0.05);
+    const dvx = (wx - st.px) / cdt;
+    const dvy = (wy - st.py) / cdt;
+    st.px = wx;
+    st.py = wy;
+
+    st.vx -= clamp(dvx, -1100, 1100) * impulseGain * cdt;
+    st.vy -= clamp(dvy, -1100, 1100) * impulseGain * cdt;
+
+    const fx = -stiffness * st.ox - damping * st.vx;
+    const fy = -stiffness * st.oy - damping * st.vy;
+    st.vx += fx * cdt;
+    st.vy += fy * cdt;
+    st.ox += st.vx * cdt;
+    st.oy += st.vy * cdt;
+
+    const len = hypot(st.ox, st.oy);
+    if (len > maxOff) {
+      const k = maxOff / len;
+      st.ox *= k;
+      st.oy *= k;
+      st.vx *= 0.65;
+      st.vy *= 0.65;
+    }
+  }
+
+  // Analytical 3D visibility test against the cat's actual 3D ellipsoid z-buffer
+  function isVisibleInFront(x, y, depth, bias = 2.0, ignoreMask = 0) {
+    return depthAt(x, y, ignoreMask) <= depth + bias;
+  }
+
+  // Group contiguous visible points into smooth polylines (prevents dotted-line seams!)
+  function collectRuns(pts, visFlags, closed) {
+    const n = pts.length;
+    const runs = [];
+    let cur = [];
+    for (let i = 0; i < n; i++) {
+      if (visFlags[i]) {
+        cur.push(pts[i]);
+      } else if (cur.length) {
+        if (cur.length >= 2) runs.push(cur);
+        cur = [];
+      }
+    }
+    if (cur.length >= 2) runs.push(cur);
+    if (closed && runs.length > 1 && visFlags[0] && visFlags[n - 1]) {
+      runs[0] = runs.pop().concat(runs[0]);
+    }
+    return runs;
+  }
+
+  function traceRuns(ctx, runs) {
+    ctx.beginPath();
+    for (const run of runs) {
+      ctx.moveTo(run[0].x, run[0].y);
+      for (let i = 1; i < run.length; i++) {
+        ctx.lineTo(run[i].x, run[i].y);
+      }
+    }
+  }
+
+  function drawFestiveScarf(ctx, skel, opts, layer, hState, dt) {
+    const neck = skel.neck;
+    const chest = skel.chest;
+    const head = skel.head;
+    const neckUp = norm3(sub3(head, chest), V3(0, 1, 0));
+    const headFwd = norm3(skel.headAxes.z, V3(0, 0, 1));
+    let fwd = add3(headFwd, neckUp, -dot3(headFwd, neckUp));
+    if (len3(fwd) < 0.08) fwd = skel._.F.dir(V3(0, 0, 1));
+    fwd = norm3(fwd, V3(0, 0, 1));
+    const right = norm3(cross3(neckUp, fwd), V3(1, 0, 0));
+
+    const anchor = lerp3(chest, neck, 0.54);
+    const neck2 = project(anchor);
+    const rx = 13.0;
+    const rz = 12.2;
+
+    if (layer === 'front' && hState && dt > 0) {
+      const sc = opts.scale || 1;
+      const wx = (opts.x || 0) / sc + neck2.x;
+      const wy = (opts.y || 0) / sc + neck2.y;
+      stepSpring2D(hState.scarf, wx, wy, dt, 62, 6.4, 21, 0.72);
+    }
+
+    // 3D collar ring sampled around neck; continuous smooth runs prevent any dotted seams
+    const N = 24;
+    const ring = [];
+    const ringVis = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * TAU;
+      const p3 = add3(add3(anchor, right, cos(a) * rx), fwd, sin(a) * rz);
+      const p2 = project(p3);
+      p2.idx = i;
+      ring.push(p2);
+      const vis = isVisibleInFront(p2.x, p2.y, p2.depth, 2.4, 0);
+      ringVis.push(layer === 'front' ? vis : !vis);
+    }
+    const collarRuns = collectRuns(ring, ringVis, true);
+
+    // Trailing scarf tail oriented in 3D space + 2D spring sway
+    const tailBase3 = add3(add3(anchor, fwd, rz * 0.92), right, rx * 0.42);
+    const tailCtrl3 = add3(add3(add3(tailBase3, fwd, 4.2), right, 2.8), V3(0, -1, 0), 8.2);
+    const tailTip3 = add3(add3(add3(tailBase3, fwd, 7.0), right, 5.2), V3(0, -1, 0), 16.0);
+    const tailBase2 = project(tailBase3);
+    const tailCtrl2 = project(tailCtrl3);
+    const tailTip2 = project(tailTip3);
+    const sw = hState ? hState.scarf : { ox: 0, oy: 0 };
+    const tipX = tailTip2.x + sw.ox;
+    const tipY = tailTip2.y + sw.oy * 0.65 + min(4, abs(sw.ox) * 0.14);
+    const ctrlX = tailCtrl2.x + sw.ox * 0.46;
+    const ctrlY = tailCtrl2.y + sw.oy * 0.3;
+
+    const tailMidX = (tailBase2.x + 2 * ctrlX + tipX) * 0.25;
+    const tailMidY = (tailBase2.y + 2 * ctrlY + tipY) * 0.25;
+    const tailMidD = (tailBase2.depth + tailTip2.depth) * 0.5;
+    const tailVis = isVisibleInFront(tailMidX, tailMidY, tailMidD + 0.8, 2.4, 0);
+
+    if ((layer === 'front' && tailVis) || (layer === 'back' && !tailVis)) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(tailBase2.x, tailBase2.y);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
+      ctx.strokeStyle = COLORS.sticker;
+      ctx.lineWidth = 9.6;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#D62828';
+      ctx.lineWidth = 5.4;
+      ctx.stroke();
+
+      const gx0 = mix(ctrlX, tipX, 0.55);
+      const gy0 = mix(ctrlY, tipY, 0.55);
+      const gx1 = mix(ctrlX, tipX, 0.78);
+      const gy1 = mix(ctrlY, tipY, 0.78);
+      ctx.beginPath();
+      ctx.moveTo(gx0, gy0);
+      ctx.lineTo(gx1, gy1);
+      ctx.strokeStyle = '#E9B53A';
+      ctx.lineWidth = 4.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (collarRuns.length) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      traceRuns(ctx, collarRuns);
+      ctx.strokeStyle = COLORS.sticker;
+      ctx.lineWidth = 10.0;
+      ctx.stroke();
+
+      traceRuns(ctx, collarRuns);
+      ctx.strokeStyle = '#C9242B';
+      ctx.lineWidth = 5.8;
+      ctx.stroke();
+
+      // Subtle festive stripes along continuous collar
+      for (const run of collarRuns) {
+        for (let i = 0; i < run.length - 1; i++) {
+          if (run[i].idx % 4 === 0) {
+            ctx.beginPath();
+            ctx.moveTo(run[i].x, run[i].y);
+            ctx.lineTo(run[i + 1].x, run[i + 1].y);
+            ctx.strokeStyle = run[i].idx % 8 === 0 ? '#E9B53A' : '#267346';
+            ctx.lineWidth = 5.0;
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // Golden jingle bell at front of collar
+    const bell3 = add3(add3(anchor, fwd, rz * 1.12), neckUp, -2.2);
+    const bell2 = project(bell3);
+    const bx = bell2.x + sw.ox * 0.14;
+    const by = bell2.y + sw.oy * 0.08;
+    const bellVis = isVisibleInFront(bx, by, bell2.depth, 2.2, 0);
+    if ((layer === 'front' && bellVis) || (layer === 'back' && !bellVis)) {
+      const r = 4.0;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(bx, by, r + 1.8, 0, TAU);
+      ctx.fillStyle = COLORS.sticker;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, TAU);
+      ctx.fillStyle = '#E9B53A';
+      ctx.fill();
+
+      ctx.strokeStyle = '#B27E14';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(bx - r * 0.55, by + r * 0.25);
+      ctx.lineTo(bx + r * 0.55, by + r * 0.25);
+      ctx.strokeStyle = '#5C3D06';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(bx, by + r * 0.25, 0.9, 0, TAU);
+      ctx.fillStyle = '#5C3D06';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(bx - r * 0.32, by - r * 0.32, r * 0.28, 0, TAU);
+      ctx.fillStyle = '#FFF4C8';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawReindeerAntlers(ctx, skel, layer) {
+    const hp = skel._.hp;
+    const hAx = skel.headAxes;
+    const sk = DIM.skull;
+    const skullMask = 1 << PART_SKULL;
+    const headAndEarsMask = skullMask | (1 << PART_EARL) | (1 << PART_EARR);
+
+    // Camera-facing helper for points on the skull ellipsoid
+    const skullFacing = (lx, ly, lz) => {
+      const nlx = lx / (sk[0] * sk[0]);
+      const nly = ly / (sk[1] * sk[1]);
+      const nlz = lz / (sk[2] * sk[2]);
+      const wn = norm3(
+        V3(
+          hAx.x.x * nlx + hAx.y.x * nly + hAx.z.x * nlz,
+          hAx.x.y * nlx + hAx.y.y * nly + hAx.z.y * nlz,
+          hAx.x.z * nlx + hAx.y.z * nly + hAx.z.z * nlz
+        ),
+        V3(0, 1, 0)
+      );
+      return wn.z * CE + wn.y * SE;
+    };
+
+    const headFwdNorm = norm3(hAx.z, V3(0, 0, 1));
+    const headFwdCam = headFwdNorm.z * CE + headFwdNorm.y * SE;
+    const facingAway = headFwdCam < -0.22;
+
+    // 1. 3D Festive Headband (обруч) sitting snugly on the skull, forward of the ears (lz ≈ 5.0)
+    const N = 24;
+    const bandPts = [];
+    const bandVis = [];
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      const ang = mix(-1.12, 1.12, t);
+      const lx = sin(ang) * 26.0;
+      const ly = cos(ang) * 20.6 + 0.6;
+      const lz = 5.4 - cos(ang) * 0.6;
+      const p2 = project(hp(lx, ly, lz));
+      bandPts.push(p2);
+
+      const facing = skullFacing(lx, ly, lz);
+      const bodyClear = isVisibleInFront(p2.x, p2.y, p2.depth, 2.0, headAndEarsMask);
+      let vis;
+      if (facingAway) {
+        // Viewed from behind: ears sit in front of the headband; only the unobstructed crown peeks through
+        vis = bodyClear && abs(ang) < 0.72 && facing > 0.12 && isVisibleInFront(p2.x, p2.y, p2.depth, 1.4, skullMask);
+      } else {
+        // Viewed from front, 3/4, or side: headband sits forward of ears, so ear base metaballs don't chop it
+        vis = bodyClear && facing > -0.1;
+      }
+      bandVis.push(layer === 'front' ? vis : !vis);
+    }
+    const bandRuns = collectRuns(bandPts, bandVis, false);
+
+    if (bandRuns.length) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      traceRuns(ctx, bandRuns);
+      ctx.strokeStyle = COLORS.sticker;
+      ctx.lineWidth = 7.0;
+      ctx.stroke();
+
+      traceRuns(ctx, bandRuns);
+      ctx.strokeStyle = '#C9242B';
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+
+      traceRuns(ctx, bandRuns);
+      ctx.strokeStyle = '#E8484E';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Two whole, continuous antlers mounted cleanly on the headband (lz ≈ 4.9, forward of ears)
+    const antData = [1, -1]
+      .map((side) => {
+        const rx = side * 11.4;
+        const ry = 19.2;
+        const rz = 4.9;
+        const root = hp(rx, ry, rz);
+        const mid = hp(side * 17.5, 31.6, 4.4);
+        const top = hp(side * 23.6, 43.6, 2.8);
+        const t1b = hp(side * 15.2, 27.6, 4.6);
+        const t1t = hp(side * 9.2, 36.6, 8.2);
+        const t2b = hp(side * 19.6, 36.8, 3.6);
+        const t2t = hp(side * 27.4, 38.8, 6.2);
+        const t3b = hp(side * 20.2, 38.2, 3.4);
+        const t3t = hp(side * 16.8, 46.0, 2.0);
+        const pts = [root, mid, top, t1b, t1t, t2b, t2t, t3b, t3t].map(project);
+
+        const bodyClear = isVisibleInFront(pts[1].x, pts[1].y, pts[1].depth, 2.5, headAndEarsMask);
+        const rootFacing = skullFacing(rx, ry, rz);
+        // When facing away, antlers sit in 'back' so ears naturally overlap their bases while branches rise above
+        const rootVis = !facingAway && bodyClear && rootFacing > -0.14;
+        return { depth: pts[0].depth, pts, rootVis };
+      })
+      .sort((a, b) => a.depth - b.depth);
+
+    for (const ant of antData) {
+      if ((layer === 'front' && !ant.rootVis) || (layer === 'back' && ant.rootVis)) continue;
+
+      const [root, mid, top, t1b, t1t, t2b, t2t, t3b, t3t] = ant.pts;
+      const trace = () => {
+        ctx.beginPath();
+        ctx.moveTo(root.x, root.y);
+        ctx.quadraticCurveTo(mid.x, mid.y, top.x, top.y);
+        ctx.moveTo(t1b.x, t1b.y);
+        ctx.lineTo(t1t.x, t1t.y);
+        ctx.moveTo(t2b.x, t2b.y);
+        ctx.lineTo(t2t.x, t2t.y);
+        ctx.moveTo(t3b.x, t3b.y);
+        ctx.lineTo(t3t.x, t3t.y);
+      };
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      trace();
+      ctx.strokeStyle = COLORS.sticker;
+      ctx.lineWidth = 7.4;
+      ctx.stroke();
+
+      trace();
+      ctx.strokeStyle = '#7A4E2D';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(root.x - 0.5, root.y - 0.5);
+      ctx.quadraticCurveTo(mid.x - 0.5, mid.y - 0.5, top.x - 0.5, top.y - 0.5);
+      ctx.strokeStyle = '#A36E44';
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+
+      // Red velvet base cuff on headband
+      ctx.beginPath();
+      ctx.arc(root.x, root.y, 2.8, 0, TAU);
+      ctx.fillStyle = '#C9242B';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawEarHats(ctx, skel, layer) {
+    const ears = [
+      { ear: skel.earL, part: PART_EARL },
+      { ear: skel.earR, part: PART_EARR },
+    ].map(({ ear, part }) => {
+      const cuffCenter = lerp3(ear.base, ear.tip, 0.56);
+      const earDir = norm3(sub3(ear.tip, ear.base), V3(0, 1, 0));
+      const hatTip3 = add3(ear.tip, earDir, 6.8);
+      const c2 = project(cuffCenter);
+      const t2 = project(hatTip3);
+      const midX = (c2.x + t2.x) * 0.5;
+      const midY = (c2.y + t2.y) * 0.5;
+      const midD = (c2.depth + t2.depth) * 0.5;
+      return { part, c2, t2, midX, midY, midD };
+    }).sort((a, b) => a.midD - b.midD);
+
+    for (const { part, c2, t2, midX, midY, midD } of ears) {
+      const selfMask = 1 << part;
+      const isFront = isVisibleInFront(midX, midY, midD, 1.8, selfMask);
+      if ((layer === 'front' && !isFront) || (layer === 'back' && isFront)) continue;
+
+      const dx = t2.x - c2.x;
+      const dy = t2.y - c2.y;
+      const len = hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const halfW = 5.8;
+
+      const lX = c2.x + nx * halfW;
+      const lY = c2.y + ny * halfW;
+      const rX = c2.x - nx * halfW;
+      const rY = c2.y - ny * halfW;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      ctx.beginPath();
+      ctx.moveTo(lX, lY);
+      ctx.lineTo(t2.x, t2.y);
+      ctx.lineTo(rX, rY);
+      ctx.closePath();
+      ctx.strokeStyle = COLORS.sticker;
+      ctx.lineWidth = 5.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(t2.x, t2.y, 4.4, 0, TAU);
+      ctx.fillStyle = COLORS.sticker;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(lX, lY);
+      ctx.lineTo(t2.x, t2.y);
+      ctx.lineTo(rX, rY);
+      ctx.closePath();
+      ctx.fillStyle = '#D62828';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(lX, lY);
+      ctx.lineTo(rX, rY);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 4.0;
+      ctx.stroke();
+      ctx.strokeStyle = '#DFDFD9';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(t2.x, t2.y, 2.6, 0, TAU);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = '#DFDFD9';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawSantaHat(ctx, skel, opts, layer, hState, dt) {
+    const hp = skel._.hp;
+    const headMask = (1 << PART_SKULL) | (1 << PART_EARL) | (1 << PART_EARR);
+    const brimC = project(hp(0, 18.8, 0.2));
+
+    if (layer === 'front' && hState && dt > 0) {
+      const sc = opts.scale || 1;
+      const wx = (opts.x || 0) / sc + brimC.x;
+      const wy = (opts.y || 0) / sc + brimC.y;
+      stepSpring2D(hState.hat, wx, wy, dt, 70, 6.0, 22, 0.85);
+    }
+
+    // Whole hat goes behind body/tail if curled or rolled so body occludes head
+    const hatInFront = isVisibleInFront(brimC.x, brimC.y, brimC.depth, 2.0, headMask);
+
+    // 3D Brim ring sitting snugly on the crown between the ears
+    const N = 20;
+    const brimPts = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * TAU;
+      const lx = cos(a) * 13.8;
+      const lz = sin(a) * 11.6 + 0.2;
+      const ly = 18.2 - 0.8 * cos(a) * cos(a);
+      brimPts.push(project(hp(lx, ly, lz)));
+    }
+
+    // Find leftmost and rightmost projected brim points and trace the camera-facing 3D arc between them
+    let leftIdx = 0;
+    let rightIdx = 0;
+    for (let i = 1; i < N; i++) {
+      if (brimPts[i].x < brimPts[leftIdx].x) leftIdx = i;
+      if (brimPts[i].x > brimPts[rightIdx].x) rightIdx = i;
+    }
+
+    const buildArc = (step) => {
+      const arc = [];
+      let depthSum = 0;
+      let idx = leftIdx;
+      for (let k = 0; k <= N; k++) {
+        arc.push(brimPts[idx]);
+        depthSum += brimPts[idx].depth;
+        if (idx === rightIdx) break;
+        idx = (idx + step + N) % N;
+      }
+      return { arc, avgDepth: depthSum / arc.length };
+    };
+    const arcA = buildArc(1);
+    const arcB = buildArc(-1);
+    const frontArc = arcA.avgDepth >= arcB.avgDepth ? arcA.arc : arcB.arc;
+    const leftPt = frontArc[0];
+    const rightPt = frontArc[frontArc.length - 1];
+    const brimMid = frontArc[Math.floor(frontArc.length / 2)];
+
+    const mid2 = project(hp(2.5, 36.8, -2.5));
+    const tip2 = project(hp(17.8, 27.6, -6.2));
+    const sw = hState ? hState.hat : { ox: 0, oy: 0 };
+    const pomX = tip2.x + sw.ox;
+    const pomY = tip2.y + sw.oy;
+    const ctrlX = mid2.x + sw.ox * 0.45;
+    const ctrlY = mid2.y + sw.oy * 0.42;
+
+    // Direction-aware cone silhouette (prevents twisting/pinching when cat turns 180°)
+    const pomRight = pomX >= brimC.x;
+    const outerPt = pomRight ? leftPt : rightPt;
+    const innerPt = pomRight ? rightPt : leftPt;
+    const s = pomRight ? 1 : -1;
+
+    const outerCtrlX = ctrlX - s * 4.5;
+    const outerCtrlY = min(ctrlY - 4.0, min(outerPt.y, pomY) - 4.0);
+    const innerCtrlX = mix(innerPt.x, pomX, 0.45) - s * 1.5;
+    const innerCtrlY = mix(innerPt.y, pomY, 0.55) - 2.0;
+
+    // Pompom can tuck behind skull when drooping directly behind the head
+    const pomInFront = hatInFront && isVisibleInFront(pomX, pomY, tip2.depth, 3.5, 0);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const drawPompom = () => {
+      ctx.beginPath();
+      ctx.arc(pomX, pomY, 7.2, 0, TAU);
+      ctx.fillStyle = COLORS.sticker;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(pomX, pomY, 4.9, 0, TAU);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = '#DCDCD5';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    };
+
+    const traceFrontArc = (yOff = 0) => {
+      ctx.beginPath();
+      ctx.moveTo(frontArc[0].x, frontArc[0].y + yOff);
+      for (let i = 1; i < frontArc.length; i++) {
+        ctx.lineTo(frontArc[i].x, frontArc[i].y + yOff);
+      }
+    };
+
+    if (layer === 'back' && !pomInFront) {
+      drawPompom();
+    }
+
+    if ((layer === 'front' && hatInFront) || (layer === 'back' && !hatInFront)) {
+      const traceCone = () => {
+        ctx.beginPath();
+        ctx.moveTo(outerPt.x, outerPt.y);
+        ctx.quadraticCurveTo(outerCtrlX, outerCtrlY, pomX, pomY);
+        ctx.quadraticCurveTo(innerCtrlX, innerCtrlY, innerPt.x, innerPt.y);
+        if (pomRight) {
+          for (let i = frontArc.length - 2; i >= 0; i--) {
+            ctx.lineTo(frontArc[i].x, frontArc[i].y);
+          }
+        } else {
+          for (let i = 1; i < frontArc.length; i++) {
+            ctx.lineTo(frontArc[i].x, frontArc[i].y);
+          }
+        }
+        ctx.closePath();
+      };
+
+      // 1. Clean single sticker outline for entire hat + 3D brim
+      traceCone();
+      ctx.strokeStyle = COLORS.sticker;
+      ctx.lineWidth = 6.0;
+      ctx.stroke();
+
+      traceFrontArc(0);
+      ctx.strokeStyle = COLORS.sticker;
+      ctx.lineWidth = 11.4;
+      ctx.stroke();
+
+      // 2. Smooth crimson cone fill + direction-aware shadow fold on drooping side
+      traceCone();
+      ctx.fillStyle = '#D62828';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(innerPt.x, innerPt.y);
+      ctx.quadraticCurveTo(innerCtrlX, innerCtrlY, pomX, pomY);
+      ctx.quadraticCurveTo(mix(brimMid.x, pomX, 0.55), mix(ctrlY, pomY, 0.35), brimMid.x + s * 1.5, brimMid.y);
+      ctx.closePath();
+      ctx.fillStyle = '#B01E1E';
+      ctx.fill();
+
+      // 3. Smooth fluffy white 3D brim cuff
+      traceFrontArc(0);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 7.0;
+      ctx.stroke();
+
+      traceFrontArc(2.0);
+      ctx.strokeStyle = '#DCDCD5';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+    }
+
+    if (layer === 'front' && pomInFront) {
+      drawPompom();
+    }
+
+    ctx.restore();
+  }
+
+  function drawAccessories(ctx, skel, opts, layer) {
+    const acc = opts.accessories;
+    if (!acc) return;
+    const hState = opts.holidayState || null;
+    const dt = opts.dt || 0;
+    if (acc.festiveScarf) drawFestiveScarf(ctx, skel, opts, layer, hState, dt);
+    if (acc.reindeerAntlers) drawReindeerAntlers(ctx, skel, layer);
+    if (acc.earHats) drawEarHats(ctx, skel, layer);
+    if (acc.santaHat) drawSantaHat(ctx, skel, opts, layer, hState, dt);
+  }
+
   function drawCat(ctx, pose, options) {
     const opts = options || {};
     const scale = opts.scale || 1;
@@ -1976,6 +2615,7 @@
 
     if (opts.shadow !== false) drawGroundShadow(ctx, pose, hiRes);
     if (opts.fx !== false) drawFx(ctx, pose, { layer: 'back' }, skel);
+    if (opts.accessories) drawAccessories(ctx, skel, opts, 'back');
 
     if (hiRes) buildBlobs(skel, pose, true);
     computeSupportPoints(dirStep);
@@ -1993,6 +2633,7 @@
 
     drawFaceAndSpinner(ctx, skel, pose, pixelScale, hiRes);
     if (opts.rim !== false) drawDepthRimContours(ctx, pixelScale, skel);
+    if (opts.accessories) drawAccessories(ctx, skel, opts, 'front');
 
     if (opts.fx !== false) {
       drawFx(
@@ -2020,6 +2661,7 @@
     solve: solveSkeleton,
     draw: drawCat,
     drawFx,
+    createHolidayState,
     project,
     DIM,
     COLORS,

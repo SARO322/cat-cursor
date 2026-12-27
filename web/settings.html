@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>Cat Cursor</h1>
-            <span class="version-pill" id="app-version">v1.2.0</span>
+            <span class="version-pill" id="app-version">v1.3.0</span>
           </div>
           <p class="brand-sub">Чёрный кот-курсор</p>
         </div>
@@ -294,6 +294,141 @@
           </section>
         </div>
       </div>
+
+      <!-- Collapsible New Year Features Section -->
+      <details class="card card-holiday" id="holiday-accordion">
+        <summary class="holiday-summary">
+          <div class="holiday-summary-left">
+            <span class="holiday-icon" aria-hidden="true">❄</span>
+            <div class="row-copy">
+              <span class="row-title">Новогодние фишки</span>
+              <span class="row-desc">Прикид для котика, праздничные игрушки, снежные эффекты и звуки</span>
+            </div>
+          </div>
+          <div class="holiday-summary-right">
+            <span class="value-badge" id="holiday-count-badge">Выкл</span>
+            <span class="holiday-chevron" aria-hidden="true"></span>
+          </div>
+        </summary>
+
+        <div class="holiday-body">
+          <div class="holiday-grid">
+            <div class="holiday-col">
+              <div class="holiday-group-title">Прикид котика</div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Шапка Санты</span>
+                  <span class="row-desc">3D-колпак с физикой помпона</span>
+                </div>
+                <input type="checkbox" id="opt-santa-hat" />
+                <span class="switch-track"></span>
+              </label>
+
+              <div class="divider"></div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Мини-шапочки на ушки</span>
+                  <span class="row-desc">Две крошечные шапочки на каждое ушко</span>
+                </div>
+                <input type="checkbox" id="opt-ear-hats" />
+                <span class="switch-track"></span>
+              </label>
+
+              <div class="divider"></div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Оленьи рожки</span>
+                  <span class="row-desc">Объёмные рожки на голове кота</span>
+                </div>
+                <input type="checkbox" id="opt-reindeer-antlers" />
+                <span class="switch-track"></span>
+              </label>
+
+              <div class="divider"></div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Шарфик с бубенчиком</span>
+                  <span class="row-desc">Тёплый шарфик с инерцией и золотым бубенчиком</span>
+                </div>
+                <input type="checkbox" id="opt-festive-scarf" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="holiday-col">
+              <div class="holiday-group-title">Игрушки, снег и звуки</div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Ёлочный шарик</span>
+                  <span class="row-desc">Глянцевый праздничный шар с золотой петелькой</span>
+                </div>
+                <input type="checkbox" id="opt-ornament" />
+                <span class="switch-track"></span>
+              </label>
+
+              <div class="divider"></div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Снежок (снежный ком)</span>
+                  <span class="row-desc">Мягкий ком, который кот катает и подбивает лапами</span>
+                </div>
+                <input type="checkbox" id="opt-snowball" />
+                <span class="switch-track"></span>
+              </label>
+
+              <div class="sub-control" id="snowball-grow-block">
+                <label class="toggle-row">
+                  <div class="row-copy">
+                    <span class="sub-label">Снежок растёт при катании</span>
+                    <span class="row-desc">Увеличивается в пути и рассыпается при сильном комбо</span>
+                  </div>
+                  <input type="checkbox" id="opt-snowball-grow" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+
+              <div class="divider"></div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Снежный след и снежинки</span>
+                  <span class="row-desc">Снежная пыль при беге и снежинки при кликах</span>
+                </div>
+                <input type="checkbox" id="opt-snow-effects" />
+                <span class="switch-track"></span>
+              </label>
+
+              <div class="divider"></div>
+
+              <label class="toggle-row">
+                <div class="row-copy">
+                  <span class="row-title">Снежок во время сна</span>
+                  <span class="row-desc">Мягкий падающий снег вокруг спящего котика</span>
+                </div>
+                <input type="checkbox" id="opt-sleep-snowfall" />
+                <span class="switch-track"></span>
+              </label>
+
+              <div class="divider"></div>
+
+              <label class="toggle-row" id="holiday-sounds-row">
+                <div class="row-copy">
+                  <span class="row-title">Новогодние звуки</span>
+                  <span class="row-desc">Звон бубенчика, стеклянный звон шарика и хруст снега</span>
+                </div>
+                <input type="checkbox" id="opt-holiday-sounds" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </details>
 
       <!-- Full-width Compact System & Updates Bar -->
       <section class="card card-system">

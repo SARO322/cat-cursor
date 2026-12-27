@@ -56,6 +56,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private bool _allowSleepSounds = true;
     private bool _allowScrollRoll = true;
     private bool _allowShake = true;
+    private bool _santaHat;
+    private bool _earHats;
+    private bool _reindeerAntlers;
+    private bool _festiveScarf;
+    private bool _ornamentVisible;
+    private bool _snowballVisible;
+    private bool _snowballGrow;
+    private bool _snowEffects;
+    private bool _sleepSnowfall;
+    private bool _holidaySounds;
     private bool _autoCheckUpdates = true;
     private string _skippedVersion = "";
     private bool _startupPromptShown;
@@ -290,6 +300,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
             allowSleepSounds = _allowSleepSounds,
             allowScrollRoll = _allowScrollRoll,
             allowShake = _allowShake,
+            santaHat = _santaHat,
+            earHats = _earHats,
+            reindeerAntlers = _reindeerAntlers,
+            festiveScarf = _festiveScarf,
+            ornamentVisible = _ornamentVisible,
+            snowballVisible = _snowballVisible,
+            snowballGrow = _snowballGrow,
+            snowEffects = _snowEffects,
+            sleepSnowfall = _sleepSnowfall,
+            holidaySounds = _holidaySounds,
             launchAtStartup = autostart,
             autoCheckUpdates = _autoCheckUpdates,
             showStartupPrompt = !_startupPromptShown && !autostart
@@ -535,6 +555,96 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 }
                 break;
 
+            case "santaHat":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _santaHat = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "earHats":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _earHats = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "reindeerAntlers":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _reindeerAntlers = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "festiveScarf":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _festiveScarf = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "ornamentVisible":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _ornamentVisible = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "snowballVisible":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _snowballVisible = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "snowballGrow":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _snowballGrow = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "snowEffects":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _snowEffects = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "sleepSnowfall":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _sleepSnowfall = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
+            case "holidaySounds":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _holidaySounds = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
             case "launchAtStartup":
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -575,6 +685,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _allowSleepSounds = true;
         _allowScrollRoll = true;
         _allowShake = true;
+        _santaHat = false;
+        _earHats = false;
+        _reindeerAntlers = false;
+        _festiveScarf = false;
+        _ornamentVisible = false;
+        _snowballVisible = false;
+        _snowballGrow = false;
+        _snowEffects = false;
+        _sleepSnowfall = false;
+        _holidaySounds = false;
         _autoCheckUpdates = true;
         _skippedVersion = "";
 
@@ -642,7 +762,17 @@ internal sealed class CatCursorAppContext : ApplicationContext
             followSpeed = _followSpeed,
             sleepDelay = _sleepDelay,
             allowClickSwat = _allowClickSwat,
-            reducedMotion = _reducedMotion
+            reducedMotion = _reducedMotion,
+            santaHat = _santaHat,
+            earHats = _earHats,
+            reindeerAntlers = _reindeerAntlers,
+            festiveScarf = _festiveScarf,
+            ornamentVisible = _ornamentVisible,
+            snowballVisible = _snowballVisible,
+            snowballGrow = _snowballGrow,
+            snowEffects = _snowEffects,
+            sleepSnowfall = _sleepSnowfall,
+            holidaySounds = _holidaySounds
         });
     }
 
@@ -816,6 +946,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
         public bool AllowSleepSounds { get; set; } = true;
         public bool AllowScrollRoll { get; set; } = true;
         public bool AllowShake { get; set; } = true;
+        public bool SantaHat { get; set; }
+        public bool EarHats { get; set; }
+        public bool ReindeerAntlers { get; set; }
+        public bool FestiveScarf { get; set; }
+        public bool OrnamentVisible { get; set; }
+        public bool SnowballVisible { get; set; }
+        public bool SnowballGrow { get; set; }
+        public bool SnowEffects { get; set; }
+        public bool SleepSnowfall { get; set; }
+        public bool HolidaySounds { get; set; }
         public bool AutoCheckUpdates { get; set; } = true;
         public string SkippedVersion { get; set; } = "";
         public bool StartupPromptShown { get; set; }
@@ -844,6 +984,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
             _allowSleepSounds = model.AllowSleepSounds;
             _allowScrollRoll = model.AllowScrollRoll;
             _allowShake = model.AllowShake;
+            _santaHat = model.SantaHat;
+            _earHats = model.EarHats;
+            _reindeerAntlers = model.ReindeerAntlers;
+            _festiveScarf = model.FestiveScarf;
+            _ornamentVisible = model.OrnamentVisible;
+            _snowballVisible = model.SnowballVisible;
+            _snowballGrow = model.SnowballGrow;
+            _snowEffects = model.SnowEffects;
+            _sleepSnowfall = model.SleepSnowfall;
+            _holidaySounds = model.HolidaySounds;
             _autoCheckUpdates = model.AutoCheckUpdates;
             _skippedVersion = model.SkippedVersion ?? "";
             _startupPromptShown = model.StartupPromptShown;
@@ -877,6 +1027,16 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 AllowSleepSounds = _allowSleepSounds,
                 AllowScrollRoll = _allowScrollRoll,
                 AllowShake = _allowShake,
+                SantaHat = _santaHat,
+                EarHats = _earHats,
+                ReindeerAntlers = _reindeerAntlers,
+                FestiveScarf = _festiveScarf,
+                OrnamentVisible = _ornamentVisible,
+                SnowballVisible = _snowballVisible,
+                SnowballGrow = _snowballGrow,
+                SnowEffects = _snowEffects,
+                SleepSnowfall = _sleepSnowfall,
+                HolidaySounds = _holidaySounds,
                 AutoCheckUpdates = _autoCheckUpdates,
                 SkippedVersion = _skippedVersion,
                 StartupPromptShown = _startupPromptShown

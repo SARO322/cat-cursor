@@ -2308,6 +2308,7 @@
     }
 
     return {
+      kind: 'yarn',
       b: ball,
       box,
       bounds: setBounds,
@@ -2320,6 +2321,784 @@
     };
   }
 
+  // =========================================================================
+  // 5. Festive Ornament Ball (3D-Rotated Glossy Bauble with Gold Cap)
+  // =========================================================================
+  function createOrnamentBall() {
+    const ball = {
+      x: 0,
+      z: 0,
+      y: 0,
+      vx: 0,
+      vz: 0,
+      vy: 0,
+      r: 19,
+      m: [0.92, 0.12, 0.37, -0.15, 0.98, 0.11, -0.36, -0.16, 0.92],
+    };
+    const box = { x0: 0, x1: 1, z0: 0, z1: 1 };
+    let initialized = false;
+
+    // Precompute decorative equatorial wave points on unit sphere
+    const bandPts = [];
+    for (let i = 0; i <= 36; i++) {
+      const a = (i / 36) * TAU;
+      const lat = Math.sin(a * 4) * 0.22;
+      const cl = Math.cos(lat);
+      bandPts.push([Math.cos(a) * cl, Math.sin(lat), Math.sin(a) * cl]);
+    }
+    const starSpots = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU + 0.3;
+      const lat = i % 2 === 0 ? 0.42 : -0.38;
+      const cl = Math.cos(lat);
+      starSpots.push([Math.cos(a) * cl, Math.sin(lat), Math.sin(a) * cl]);
+    }
+
+    function setBounds(left, width, topY, botY, scale = 1, reset = false) {
+      ball.r = 16.5 * scale;
+      if (reset) {
+        initialized = false;
+        ball.vx = ball.vz = ball.vy = ball.y = 0;
+      }
+      const pad = ball.r + 8;
+      box.x0 = left + pad;
+      box.x1 = left + width - pad - ball.r * 0.4;
+      box.z0 = (topY + pad * 1.2) / SE;
+      box.z1 = (botY - ball.r * 0.6) / SE;
+
+      if (!initialized) {
+        initialized = true;
+        ball.x = left + width * (width < 560 ? 0.56 : 0.6);
+        ball.z = (topY + (botY - topY) * (width < 560 ? 0.84 : 0.72)) / SE;
+      }
+      ball.x = clamp(ball.x, box.x0, box.x1);
+      ball.z = clamp(ball.z, box.z0, box.z1);
+    }
+
+    function rollMatrix(dx, dz) {
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1e-4) return;
+      const ang = dist / ball.r;
+      const ax = dz / dist, az = -dx / dist;
+      const c = Math.cos(ang), s = Math.sin(ang), k = 1 - c;
+      const rot = [
+        k * ax * ax + c, -s * az, k * ax * az,
+        s * az, c, -s * ax,
+        k * ax * az, s * ax, k * az * az + c,
+      ];
+      const m = ball.m;
+      const next = [];
+      for (let r = 0; r < 3; r++) {
+        for (let col = 0; col < 3; col++) {
+          next.push(rot[r * 3] * m[col] + rot[r * 3 + 1] * m[3 + col] + rot[r * 3 + 2] * m[6 + col]);
+        }
+      }
+      ball.m = next;
+    }
+
+    function push(vx, vz, vy) {
+      ball.vx += vx;
+      ball.vz += vz;
+      ball.vy = Math.max(ball.vy, vy || 0);
+      const spd = Math.hypot(ball.vx, ball.vz);
+      if (spd > 1550) {
+        ball.vx *= 1550 / spd;
+        ball.vz *= 1550 / spd;
+      }
+    }
+
+    function carry(wx, wz, dt) {
+      const dx = wx - ball.x, dz = wz - ball.z;
+      const k = 1 - Math.exp(-dt / 0.06);
+      const invDt = 1 / Math.max(dt, 0.004);
+      ball.x = wx;
+      ball.z = wz;
+      ball.y = ball.vy = 0;
+      rollMatrix(dx, dz);
+      ball.vx += (dx * invDt - ball.vx) * k;
+      ball.vz += (dz * invDt - ball.vz) * k;
+    }
+
+    function step(dt, held) {
+      const spd = held ? 0 : Math.hypot(ball.vx, ball.vz);
+      const pullIn = 1 - Math.exp(-dt / 0.09);
+      if (!held) {
+        for (const [axis, lo, hi] of [['x', box.x0, box.x1], ['z', box.z0, box.z1]]) {
+          const out = ball[axis] < lo ? lo - ball[axis] : ball[axis] > hi ? hi - ball[axis] : 0;
+          if (out) {
+            ball[axis] += Math.abs(out) < 0.5 ? out : out * pullIn;
+            ball['v' + axis] = 0;
+          }
+        }
+      }
+
+      if (spd > 0) {
+        const damped = Math.max(0, spd * Math.exp(-0.92 * dt) - 36 * dt);
+        const ratio = damped / spd;
+        ball.vx *= ratio;
+        ball.vz *= ratio;
+        const dx = ball.vx * dt, dz = ball.vz * dt;
+        ball.x += dx;
+        ball.z += dz;
+        rollMatrix(dx, dz);
+        if (ball.x < box.x0 && ball.vx < 0) { ball.x = box.x0; ball.vx = Math.abs(ball.vx) * 0.78; }
+        if (ball.x > box.x1 && ball.vx > 0) { ball.x = box.x1; ball.vx = -Math.abs(ball.vx) * 0.78; }
+        if (ball.z < box.z0 && ball.vz < 0) { ball.z = box.z0; ball.vz = Math.abs(ball.vz) * 0.78; }
+        if (ball.z > box.z1 && ball.vz > 0) { ball.z = box.z1; ball.vz = -Math.abs(ball.vz) * 0.78; }
+      }
+
+      if (ball.y > 0 || ball.vy > 0) {
+        ball.vy -= 1500 * dt;
+        ball.y += ball.vy * dt;
+        if (ball.y <= 0) {
+          ball.y = 0;
+          ball.vy = ball.vy < -90 ? -ball.vy * 0.48 : 0;
+        }
+      }
+    }
+
+    function center() {
+      return { x: ball.x, y: ball.z * SE - (ball.y + ball.r) * CE };
+    }
+
+    function draw(ctx) {
+      const r = ball.r;
+      const c = center();
+      const m = ball.m;
+      ctx.save();
+      ctx.lineCap = ctx.lineJoin = 'round';
+
+      // Soft layered contact shadow
+      const sx = ball.x + r * 0.48 + ball.y * 0.34;
+      const sy = ball.z * SE + r * 0.1 + ball.y * 0.08;
+      ctx.fillStyle = 'rgba(0,0,0,0.032)';
+      for (let i = 0; i < 6; i++) {
+        const sr = r * (1.2 - i * 0.12);
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, sr, sr * SE, 0, 0, TAU);
+        ctx.fill();
+      }
+
+      // 3D north pole for gold cap & loop
+      const poleX = m[1];
+      const poleY = m[4];
+      const poleZ = m[7];
+      const poleDepth = poleZ * CE + poleY * SE;
+      const capX = c.x + poleX * (r * 0.95);
+      const capY = c.y + (poleZ * SE - poleY * CE) * (r * 0.95);
+      const loopX = c.x + poleX * (r * 1.28);
+      const loopY = c.y + (poleZ * SE - poleY * CE) * (r * 1.28);
+
+      const drawCap = (outlineOnly) => {
+        if (outlineOnly) {
+          ctx.beginPath();
+          ctx.moveTo(capX, capY);
+          ctx.lineTo(loopX, loopY);
+          ctx.strokeStyle = '#F6F6F3';
+          ctx.lineWidth = r * 0.42 + 4.8;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(loopX, loopY, r * 0.19 + 2.6, 0, TAU);
+          ctx.fillStyle = '#F6F6F3';
+          ctx.fill();
+          return;
+        }
+        // Golden hanging ring
+        ctx.beginPath();
+        ctx.arc(loopX, loopY, r * 0.19, 0, TAU);
+        ctx.strokeStyle = '#E9B53A';
+        ctx.lineWidth = Math.max(1.6, r * 0.11);
+        ctx.stroke();
+
+        // Golden cap collar
+        ctx.beginPath();
+        ctx.arc(capX, capY, r * 0.27, 0, TAU);
+        ctx.fillStyle = '#E9B53A';
+        ctx.fill();
+        ctx.strokeStyle = '#B88418';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      };
+
+      // White sticker outline for cap + sphere
+      drawCap(true);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r + 3.4, 0, TAU);
+      ctx.fillStyle = '#F6F6F3';
+      ctx.fill();
+
+      // If cap is behind sphere, draw cap before sphere
+      if (poleDepth < 0) drawCap(false);
+
+      // Glossy festive crimson body
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, TAU);
+      const grad = ctx.createRadialGradient(c.x - r * 0.34, c.y - r * 0.36, r * 0.12, c.x, c.y, r * 1.05);
+      grad.addColorStop(0, '#F04A4F');
+      grad.addColorStop(0.55, '#D12229');
+      grad.addColorStop(1, '#8F131A');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.clip();
+
+      // 3D-rotated golden festive ribbon wave
+      ctx.strokeStyle = 'rgba(246, 206, 92, 0.85)';
+      ctx.lineWidth = Math.max(1.4, r * 0.1);
+      ctx.beginPath();
+      let pen = false;
+      for (const p of bandPts) {
+        const rx = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
+        const ry = m[3] * p[0] + m[4] * p[1] + m[5] * p[2];
+        const rz = m[6] * p[0] + m[7] * p[1] + m[8] * p[2];
+        if (rz * CE + ry * SE < 0) {
+          pen = false;
+          continue;
+        }
+        const px = c.x + rx * r;
+        const py = c.y + (rz * SE - ry * CE) * r;
+        if (pen) ctx.lineTo(px, py);
+        else ctx.moveTo(px, py);
+        pen = true;
+      }
+      ctx.stroke();
+
+      // 3D-rotated golden sparkle dots
+      ctx.fillStyle = '#FFE499';
+      for (const p of starSpots) {
+        const rx = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
+        const ry = m[3] * p[0] + m[4] * p[1] + m[5] * p[2];
+        const rz = m[6] * p[0] + m[7] * p[1] + m[8] * p[2];
+        const d = rz * CE + ry * SE;
+        if (d < 0.08) continue;
+        const px = c.x + rx * r;
+        const py = c.y + (rz * SE - ry * CE) * r;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1.1, r * 0.075 * d), 0, TAU);
+        ctx.fill();
+      }
+
+      // Glossy specular highlight
+      ctx.beginPath();
+      ctx.ellipse(c.x - r * 0.34, c.y - r * 0.34, r * 0.28, r * 0.16, -0.65, 0, TAU);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(c.x - r * 0.14, c.y - r * 0.52, r * 0.07, 0, TAU);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.fill();
+      ctx.restore();
+
+      // If cap is in front of sphere, draw on top
+      if (poleDepth >= 0) drawCap(false);
+
+      ctx.restore();
+    }
+
+    function hitTest(clientX, clientY, mode) {
+      const c = center();
+      const d = Math.hypot(clientX - c.x, clientY - c.y);
+      if (mode === 'aim') return d < ball.r + 34;
+      if (Math.hypot(ball.vx, ball.vz) > 25 && d < ball.r + 120) return true;
+      return d < ball.r + (mode === 'mouse' ? 14 : 20);
+    }
+
+    return {
+      kind: 'ornament',
+      b: ball,
+      box,
+      bounds: setBounds,
+      push,
+      step,
+      carry,
+      center,
+      draw,
+      hitTest,
+    };
+  }
+
+  // =========================================================================
+  // 6. Snowball Toy (Optional Rolling Growth + Snow Puff Particles)
+  // =========================================================================
+  function createSnowballToy() {
+    const ball = {
+      x: 0,
+      z: 0,
+      y: 0,
+      vx: 0,
+      vz: 0,
+      vy: 0,
+      r: 17,
+      m: [0.85, 0.25, 0.46, -0.32, 0.94, 0.1, -0.41, -0.23, 0.88],
+    };
+    const box = { x0: 0, x1: 1, z0: 0, z1: 1 };
+    const puffs = [];
+    let initialized = false;
+    let baseR = 17;
+    let growEnabled = false;
+    let idleTimer = 0;
+
+    // Soft snow texture speckles on unit sphere
+    const dimples = [
+      [0.45, 0.42, 0.78, 0.14],
+      [-0.52, 0.35, 0.77, 0.11],
+      [0.2, -0.58, 0.79, 0.12],
+      [-0.35, -0.48, -0.8, 0.13],
+      [0.62, -0.22, -0.75, 0.1],
+      [-0.78, 0.12, -0.61, 0.12],
+      [0.12, 0.88, -0.46, 0.11],
+      [-0.18, -0.86, 0.47, 0.1],
+    ];
+
+    function updateBoxPadding() {
+      const pad = ball.r + 8;
+      if (box._w) {
+        box.x0 = box._l + pad;
+        box.x1 = box._l + box._w - pad - ball.r * 0.4;
+        box.z0 = (box._t + pad * 1.2) / SE;
+        box.z1 = (box._b - ball.r * 0.6) / SE;
+      }
+    }
+
+    function setBounds(left, width, topY, botY, scale = 1, reset = false) {
+      const prevBase = baseR || 16.5;
+      baseR = 16.5 * scale;
+      const growFactor = growEnabled && !reset ? clamp(ball.r / prevBase, 1, 2.15) : 1;
+      ball.r = baseR * growFactor;
+      box._l = left;
+      box._w = width;
+      box._t = topY;
+      box._b = botY;
+
+      if (reset) {
+        initialized = false;
+        ball.vx = ball.vz = ball.vy = ball.y = 0;
+        ball.r = baseR;
+        idleTimer = 0;
+        puffs.length = 0;
+      }
+      updateBoxPadding();
+
+      if (!initialized) {
+        initialized = true;
+        ball.x = left + width * (width < 560 ? 0.25 : 0.28);
+        ball.z = (topY + (botY - topY) * (width < 560 ? 0.84 : 0.76)) / SE;
+      }
+      ball.x = clamp(ball.x, box.x0, box.x1);
+      ball.z = clamp(ball.z, box.z0, box.z1);
+    }
+
+    function setGrow(enabled) {
+      growEnabled = !!enabled;
+      if (!growEnabled) {
+        ball.r = baseR;
+        updateBoxPadding();
+      }
+    }
+
+    function emitPuff(count = 8, spread = 1) {
+      const c = center();
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * TAU;
+        const spd = (35 + Math.random() * 115) * spread;
+        puffs.push({
+          x: c.x + (Math.random() - 0.5) * ball.r * 0.6,
+          y: c.y + (Math.random() - 0.5) * ball.r * 0.5,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 35 * spread,
+          r: 2.2 + Math.random() * 3.8,
+          t: 0,
+          life: 0.32 + Math.random() * 0.26,
+        });
+      }
+      if (puffs.length > 48) puffs.splice(0, puffs.length - 48);
+    }
+
+    function rollMatrix(dx, dz) {
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1e-4) return;
+      const ang = dist / ball.r;
+      const ax = dz / dist, az = -dx / dist;
+      const c = Math.cos(ang), s = Math.sin(ang), k = 1 - c;
+      const rot = [
+        k * ax * ax + c, -s * az, k * ax * az,
+        s * az, c, -s * ax,
+        k * ax * az, s * ax, k * az * az + c,
+      ];
+      const m = ball.m;
+      const next = [];
+      for (let r = 0; r < 3; r++) {
+        for (let col = 0; col < 3; col++) {
+          next.push(rot[r * 3] * m[col] + rot[r * 3 + 1] * m[3 + col] + rot[r * 3 + 2] * m[6 + col]);
+        }
+      }
+      ball.m = next;
+
+      if (growEnabled) {
+        const maxR = baseR * 2.15;
+        if (ball.r < maxR) {
+          ball.r = Math.min(maxR, ball.r + dist * 0.0085);
+          updateBoxPadding();
+        }
+      }
+    }
+
+    function push(vx, vz, vy, isCombo) {
+      idleTimer = 0;
+      const hitSpd = Math.hypot(vx, vz);
+      if (hitSpd > 180) emitPuff(isCombo ? 12 : 6, isCombo ? 1.25 : 0.9);
+
+      // Burst & reset if grown near max and hit hard with a combo
+      if (growEnabled && ball.r >= baseR * 1.85 && (isCombo || hitSpd > 880)) {
+        emitPuff(20, 1.6);
+        ball.r = baseR;
+        updateBoxPadding();
+      }
+
+      ball.vx += vx;
+      ball.vz += vz;
+      ball.vy = Math.max(ball.vy, vy || 0);
+      const spd = Math.hypot(ball.vx, ball.vz);
+      if (spd > 1420) {
+        ball.vx *= 1420 / spd;
+        ball.vz *= 1420 / spd;
+      }
+    }
+
+    function carry(wx, wz, dt) {
+      idleTimer = 0;
+      const dx = wx - ball.x, dz = wz - ball.z;
+      const k = 1 - Math.exp(-dt / 0.06);
+      const invDt = 1 / Math.max(dt, 0.004);
+      ball.x = wx;
+      ball.z = wz;
+      ball.y = ball.vy = 0;
+      rollMatrix(dx, dz);
+      ball.vx += (dx * invDt - ball.vx) * k;
+      ball.vz += (dz * invDt - ball.vz) * k;
+    }
+
+    function step(dt, held) {
+      const spd = held ? 0 : Math.hypot(ball.vx, ball.vz);
+      const pullIn = 1 - Math.exp(-dt / 0.09);
+      if (!held) {
+        for (const [axis, lo, hi] of [['x', box.x0, box.x1], ['z', box.z0, box.z1]]) {
+          const out = ball[axis] < lo ? lo - ball[axis] : ball[axis] > hi ? hi - ball[axis] : 0;
+          if (out) {
+            ball[axis] += Math.abs(out) < 0.5 ? out : out * pullIn;
+            ball['v' + axis] = 0;
+          }
+        }
+      }
+
+      if (spd > 0) {
+        idleTimer = 0;
+        const damped = Math.max(0, spd * Math.exp(-1.18 * dt) - 52 * dt);
+        const ratio = damped / spd;
+        ball.vx *= ratio;
+        ball.vz *= ratio;
+        const dx = ball.vx * dt, dz = ball.vz * dt;
+        ball.x += dx;
+        ball.z += dz;
+        rollMatrix(dx, dz);
+        if (ball.x < box.x0 && ball.vx < 0) { ball.x = box.x0; ball.vx = Math.abs(ball.vx) * 0.62; }
+        if (ball.x > box.x1 && ball.vx > 0) { ball.x = box.x1; ball.vx = -Math.abs(ball.vx) * 0.62; }
+        if (ball.z < box.z0 && ball.vz < 0) { ball.z = box.z0; ball.vz = Math.abs(ball.vz) * 0.62; }
+        if (ball.z > box.z1 && ball.vz > 0) { ball.z = box.z1; ball.vz = -Math.abs(ball.vz) * 0.62; }
+      } else if (!held && growEnabled && ball.r > baseR + 0.2) {
+        idleTimer += dt;
+        if (idleTimer > 18) {
+          ball.r = Math.max(baseR, ball.r - dt * 2.2);
+          updateBoxPadding();
+        }
+      }
+
+      if (ball.y > 0 || ball.vy > 0) {
+        ball.vy -= 1500 * dt;
+        ball.y += ball.vy * dt;
+        if (ball.y <= 0) {
+          ball.y = 0;
+          if (ball.vy < -140) emitPuff(5, 0.7);
+          ball.vy = ball.vy < -90 ? -ball.vy * 0.32 : 0;
+        }
+      }
+
+      for (let i = puffs.length - 1; i >= 0; i--) {
+        const p = puffs[i];
+        p.t += dt;
+        if (p.t >= p.life) {
+          puffs.splice(i, 1);
+          continue;
+        }
+        p.vy += 190 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+    }
+
+    function center() {
+      return { x: ball.x, y: ball.z * SE - (ball.y + ball.r) * CE };
+    }
+
+    function draw(ctx) {
+      const r = ball.r;
+      const c = center();
+      const m = ball.m;
+      ctx.save();
+
+      // Soft contact shadow
+      const sx = ball.x + r * 0.46 + ball.y * 0.34;
+      const sy = ball.z * SE + r * 0.1 + ball.y * 0.08;
+      ctx.fillStyle = 'rgba(0,0,0,0.032)';
+      for (let i = 0; i < 6; i++) {
+        const sr = r * (1.2 - i * 0.12);
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, sr, sr * SE, 0, 0, TAU);
+        ctx.fill();
+      }
+
+      // Crisp sticker outline (slightly cool-tinted outer stroke so white snow reads cleanly)
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r + 3.4, 0, TAU);
+      ctx.fillStyle = '#F6F6F3';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r + 0.9, 0, TAU);
+      ctx.fillStyle = '#CFDDE8';
+      ctx.fill();
+
+      // Snowball body gradient
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, TAU);
+      const grad = ctx.createRadialGradient(c.x - r * 0.3, c.y - r * 0.32, r * 0.15, c.x, c.y, r * 1.05);
+      grad.addColorStop(0, '#FFFFFF');
+      grad.addColorStop(0.68, '#F1F6FA');
+      grad.addColorStop(1, '#D5E3EE');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.clip();
+
+      // 3D-rotated snow dimples
+      for (const d of dimples) {
+        const rx = m[0] * d[0] + m[1] * d[1] + m[2] * d[2];
+        const ry = m[3] * d[0] + m[4] * d[1] + m[5] * d[2];
+        const rz = m[6] * d[0] + m[7] * d[1] + m[8] * d[2];
+        const depth = rz * CE + ry * SE;
+        if (depth < 0.05) continue;
+        const px = c.x + rx * r;
+        const py = c.y + (rz * SE - ry * CE) * r;
+        ctx.beginPath();
+        ctx.arc(px, py, r * d[3] * (0.65 + 0.35 * depth), 0, TAU);
+        ctx.fillStyle = `rgba(182, 203, 220, ${0.42 * depth})`;
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Snow puff particles
+      for (const p of puffs) {
+        const a = 1 - p.t / p.life;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * (0.7 + 0.5 * (1 - a)), 0, TAU);
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.88 * a})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(186, 208, 226, ${0.55 * a})`;
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function hitTest(clientX, clientY, mode) {
+      const c = center();
+      const d = Math.hypot(clientX - c.x, clientY - c.y);
+      if (mode === 'aim') return d < ball.r + 34;
+      if (Math.hypot(ball.vx, ball.vz) > 25 && d < ball.r + 120) return true;
+      return d < ball.r + (mode === 'mouse' ? 14 : 20);
+    }
+
+    return {
+      kind: 'snowball',
+      b: ball,
+      box,
+      bounds: setBounds,
+      setGrow,
+      emitPuff,
+      push,
+      step,
+      carry,
+      center,
+      draw,
+      hitTest,
+    };
+  }
+
+  // =========================================================================
+  // 7. Holiday Visual Effects (Run Snow Trail, Click Snowflakes, Sleep Snowfall)
+  // =========================================================================
+  function createHolidayEffects() {
+    const particles = [];
+    let trailAcc = 0;
+    let sleepAcc = 0;
+
+    function drawSnowflakeStar(ctx, x, y, r, rot) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a = (i * PI) / 3;
+        const ca = cos(a) * r;
+        const sa = sin(a) * r;
+        ctx.moveTo(-ca, -sa);
+        ctx.lineTo(ca, sa);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function emitTrail(x, y, vx, vy, scale, dt) {
+      const spd = hypot(vx, vy);
+      if (spd < 170) return;
+      trailAcc += dt * clamp(spd / 22, 8, 28);
+      while (trailAcc >= 1) {
+        trailAcc -= 1;
+        particles.push({
+          kind: Math.random() < 0.38 ? 'flake' : 'dust',
+          x: x + (Math.random() - 0.5) * 18 * scale,
+          y: y - 4 * scale + (Math.random() - 0.5) * 8 * scale,
+          vx: -vx * 0.08 + (Math.random() - 0.5) * 32,
+          vy: -14 - Math.random() * 24,
+          r: (2.0 + Math.random() * 2.8) * scale,
+          rot: Math.random() * TAU,
+          vrot: (Math.random() - 0.5) * 3.2,
+          t: 0,
+          life: 0.42 + Math.random() * 0.34,
+          gravity: 55,
+        });
+      }
+      if (particles.length > 140) particles.splice(0, particles.length - 140);
+    }
+
+    function emitClickSnow(x, y, scale, isBoth) {
+      const count = isBoth ? 12 : 7;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * TAU + (Math.random() - 0.5) * 0.45;
+        const spd = (42 + Math.random() * 78) * scale * (isBoth ? 1.2 : 1);
+        particles.push({
+          kind: i % 2 === 0 ? 'flake' : 'spark',
+          x,
+          y,
+          vx: cos(ang) * spd,
+          vy: sin(ang) * spd * SE - 12 * scale,
+          r: (3.2 + Math.random() * 2.8) * scale,
+          rot: Math.random() * TAU,
+          vrot: (Math.random() - 0.5) * 4.5,
+          t: 0,
+          life: 0.48 + Math.random() * 0.25,
+          gravity: 30,
+        });
+      }
+      if (particles.length > 140) particles.splice(0, particles.length - 140);
+    }
+
+    function emitSleepSnow(catX, catY, scale, dt) {
+      sleepAcc += dt * 7.5;
+      while (sleepAcc >= 1) {
+        sleepAcc -= 1;
+        particles.push({
+          kind: Math.random() < 0.55 ? 'flake' : 'dust',
+          x: catX + (Math.random() - 0.5) * 125 * scale,
+          y: catY - (75 + Math.random() * 45) * scale,
+          vx: (Math.random() - 0.5) * 16,
+          vy: (18 + Math.random() * 20) * scale,
+          r: (2.2 + Math.random() * 2.6) * scale,
+          rot: Math.random() * TAU,
+          vrot: (Math.random() - 0.5) * 1.4,
+          swayAmp: 12 + Math.random() * 14,
+          swayFreq: 1.4 + Math.random() * 1.2,
+          swayPhase: Math.random() * TAU,
+          t: 0,
+          life: 2.4 + Math.random() * 1.3,
+          gravity: 0,
+        });
+      }
+      if (particles.length > 140) particles.splice(0, particles.length - 140);
+    }
+
+    function step(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.t += dt;
+        if (p.t >= p.life) {
+          particles.splice(i, 1);
+          continue;
+        }
+        p.vy += p.gravity * dt;
+        const sway = p.swayAmp ? sin(p.t * p.swayFreq + p.swayPhase) * p.swayAmp : 0;
+        p.x += (p.vx + sway) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vrot * dt;
+      }
+    }
+
+    function draw(ctx) {
+      if (!particles.length) return;
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const p of particles) {
+        const u = p.t / p.life;
+        const alpha = u < 0.15 ? u / 0.15 : 1 - (u - 0.15) / 0.85;
+        if (alpha <= 0.01) continue;
+
+        if (p.kind === 'flake') {
+          ctx.strokeStyle = `rgba(175, 212, 238, ${0.55 * alpha})`;
+          ctx.lineWidth = 2.6;
+          drawSnowflakeStar(ctx, p.x, p.y, p.r, p.rot);
+          ctx.strokeStyle = `rgba(255, 255, 255, ${0.95 * alpha})`;
+          ctx.lineWidth = 1.3;
+          drawSnowflakeStar(ctx, p.x, p.y, p.r, p.rot);
+        } else if (p.kind === 'spark') {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r * 0.55, 0, TAU);
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.92 * alpha})`;
+          ctx.fill();
+          ctx.strokeStyle = `rgba(180, 216, 242, ${0.65 * alpha})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r * 0.62, 0, TAU);
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.78 * alpha})`;
+          ctx.fill();
+          ctx.strokeStyle = `rgba(195, 215, 232, ${0.38 * alpha})`;
+          ctx.lineWidth = 0.7;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    function clear() {
+      particles.length = 0;
+      trailAcc = 0;
+      sleepAcc = 0;
+    }
+
+    return {
+      emitTrail,
+      emitClickSnow,
+      emitSleepSnow,
+      step,
+      draw,
+      clear,
+    };
+  }
+
   global.CatController = {
     create: createController,
     Shake: ShakeDetector,
@@ -2328,5 +3107,17 @@
 
   global.YarnBall = {
     create: createYarnBall,
+  };
+
+  global.OrnamentBall = {
+    create: createOrnamentBall,
+  };
+
+  global.SnowballToy = {
+    create: createSnowballToy,
+  };
+
+  global.HolidayEffects = {
+    create: createHolidayEffects,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -56,6 +56,20 @@
     sleepSounds: $('opt-sleep-sounds'),
     sleepSoundsRow: $('sleep-sounds-row'),
 
+    holidayCountBadge: $('holiday-count-badge'),
+    santaHat: $('opt-santa-hat'),
+    earHats: $('opt-ear-hats'),
+    reindeerAntlers: $('opt-reindeer-antlers'),
+    festiveScarf: $('opt-festive-scarf'),
+    ornamentVisible: $('opt-ornament'),
+    snowballVisible: $('opt-snowball'),
+    snowballGrow: $('opt-snowball-grow'),
+    snowballGrowBlock: $('snowball-grow-block'),
+    snowEffects: $('opt-snow-effects'),
+    sleepSnowfall: $('opt-sleep-snowfall'),
+    holidaySounds: $('opt-holiday-sounds'),
+    holidaySoundsRow: $('holiday-sounds-row'),
+
     startup: $('opt-startup'),
     autoUpdate: $('opt-auto-update'),
     updateStatusText: $('update-status-text'),
@@ -67,7 +81,7 @@
   };
 
   let state = {
-    version: '1.2.0',
+    version: '1.3.0',
     platform: 'browser',
     isEnabled: true,
     catScale: 1.0,
@@ -86,6 +100,16 @@
     allowSleepSounds: true,
     allowScrollRoll: true,
     allowShake: true,
+    santaHat: false,
+    earHats: false,
+    reindeerAntlers: false,
+    festiveScarf: false,
+    ornamentVisible: false,
+    snowballVisible: false,
+    snowballGrow: false,
+    snowEffects: false,
+    sleepSnowfall: false,
+    holidaySounds: false,
     launchAtStartup: false,
     autoCheckUpdates: true,
     showStartupPrompt: false,
@@ -136,7 +160,7 @@
   }
 
   function renderState() {
-    el.version.textContent = 'v' + String(state.version || '1.2.0').replace(/^v/i, '');
+    el.version.textContent = 'v' + String(state.version || '1.3.0').replace(/^v/i, '');
     el.enabled.checked = !!state.isEnabled;
     el.activeLabel.textContent = state.isEnabled ? 'Активен' : 'Пауза';
 
@@ -203,6 +227,34 @@
 
     el.sleepSounds.checked = !!state.allowSleepSounds;
     el.sleepSoundsRow.classList.toggle('disabled', !state.soundEnabled || !state.allowSleep);
+
+    // Holiday features
+    el.santaHat.checked = !!state.santaHat;
+    el.earHats.checked = !!state.earHats;
+    el.reindeerAntlers.checked = !!state.reindeerAntlers;
+    el.festiveScarf.checked = !!state.festiveScarf;
+    el.ornamentVisible.checked = !!state.ornamentVisible;
+    el.snowballVisible.checked = !!state.snowballVisible;
+    el.snowballGrow.checked = !!state.snowballGrow;
+    el.snowballGrowBlock.classList.toggle('disabled', !state.snowballVisible);
+    el.snowEffects.checked = !!state.snowEffects;
+    el.sleepSnowfall.checked = !!state.sleepSnowfall;
+    el.holidaySounds.checked = !!state.holidaySounds;
+    el.holidaySoundsRow.classList.toggle('disabled', !state.soundEnabled);
+
+    const activeHolidayCount = [
+      state.santaHat,
+      state.earHats,
+      state.reindeerAntlers,
+      state.festiveScarf,
+      state.ornamentVisible,
+      state.snowballVisible,
+      state.snowballVisible && state.snowballGrow,
+      state.snowEffects,
+      state.sleepSnowfall,
+      state.holidaySounds,
+    ].filter(Boolean).length;
+    el.holidayCountBadge.textContent = activeHolidayCount > 0 ? 'Вкл: ' + activeHolidayCount : 'Выкл';
 
     // System
     el.startup.checked = !!state.launchAtStartup;
@@ -322,6 +374,17 @@
   el.sound.addEventListener('change', () => updateSetting('soundEnabled', el.sound.checked));
   el.volume.addEventListener('input', () => updateSetting('volume', parseInt(el.volume.value, 10)));
   el.sleepSounds.addEventListener('change', () => updateSetting('allowSleepSounds', el.sleepSounds.checked));
+
+  el.santaHat.addEventListener('change', () => updateSetting('santaHat', el.santaHat.checked));
+  el.earHats.addEventListener('change', () => updateSetting('earHats', el.earHats.checked));
+  el.reindeerAntlers.addEventListener('change', () => updateSetting('reindeerAntlers', el.reindeerAntlers.checked));
+  el.festiveScarf.addEventListener('change', () => updateSetting('festiveScarf', el.festiveScarf.checked));
+  el.ornamentVisible.addEventListener('change', () => updateSetting('ornamentVisible', el.ornamentVisible.checked));
+  el.snowballVisible.addEventListener('change', () => updateSetting('snowballVisible', el.snowballVisible.checked));
+  el.snowballGrow.addEventListener('change', () => updateSetting('snowballGrow', el.snowballGrow.checked));
+  el.snowEffects.addEventListener('change', () => updateSetting('snowEffects', el.snowEffects.checked));
+  el.sleepSnowfall.addEventListener('change', () => updateSetting('sleepSnowfall', el.sleepSnowfall.checked));
+  el.holidaySounds.addEventListener('change', () => updateSetting('holidaySounds', el.holidaySounds.checked));
 
   el.startup.addEventListener('change', () => {
     state.showStartupPrompt = false;

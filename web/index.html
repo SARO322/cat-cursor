@@ -40,6 +40,26 @@
       <a href="#sheet" draggable="false"><span>Sprite<span class="wide"> sheet</span><span class="slim">s</span></span></a>
     </nav>
 
+    <div class="holiday-menu-wrap">
+      <button type="button" id="holiday-toggle" class="cursor-pill" aria-expanded="false" aria-controls="holiday-panel" title="Новогодние фишки">❄ Новый год</button>
+      <div id="holiday-panel" class="holiday-panel" hidden>
+        <div class="holiday-panel-title">Новогодние фишки</div>
+        <label><input type="checkbox" data-h="santaHat" /> <span>Шапка Санты</span></label>
+        <label><input type="checkbox" data-h="earHats" /> <span>Мини-шапочки на ушки</span></label>
+        <label><input type="checkbox" data-h="reindeerAntlers" /> <span>Оленьи рожки</span></label>
+        <label><input type="checkbox" data-h="festiveScarf" /> <span>Шарфик с бубенчиком</span></label>
+        <hr />
+        <label><input type="checkbox" data-h="yarnVisible" checked /> <span>Клубок пряжи</span></label>
+        <label><input type="checkbox" data-h="ornamentVisible" /> <span>Ёлочный шарик</span></label>
+        <label><input type="checkbox" data-h="snowballVisible" /> <span>Снежок</span></label>
+        <label class="sub"><input type="checkbox" data-h="snowballGrow" /> <span>Снежок растёт при катании</span></label>
+        <hr />
+        <label><input type="checkbox" data-h="snowEffects" /> <span>Снежный след и клики</span></label>
+        <label><input type="checkbox" data-h="sleepSnowfall" /> <span>Снежок во время сна</span></label>
+        <label><input type="checkbox" data-h="holidaySounds" /> <span>Новогодние звуки</span></label>
+      </div>
+    </div>
+
     <button type="button" id="hide-cursor" class="cursor-pill" aria-pressed="true" title="Toggle system arrow cursor">Hide cursor</button>
 
     <button type="button" id="sound" aria-pressed="true" aria-label="Sound" title="Sound on">

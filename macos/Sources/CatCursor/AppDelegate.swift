@@ -29,6 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var allowSleepSounds: Bool = true
     private var allowScrollRoll: Bool = true
     private var allowShake: Bool = true
+    private var santaHat: Bool = false
+    private var earHats: Bool = false
+    private var reindeerAntlers: Bool = false
+    private var festiveScarf: Bool = false
+    private var ornamentVisible: Bool = false
+    private var snowballVisible: Bool = false
+    private var snowballGrow: Bool = false
+    private var snowEffects: Bool = false
+    private var sleepSnowfall: Bool = false
+    private var holidaySounds: Bool = false
     private var autoCheckUpdates: Bool = true
     private var skippedVersion: String = ""
     private var startupPromptShown: Bool = false
@@ -143,6 +153,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if defaults.object(forKey: "cat.allowShake") != nil {
             allowShake = defaults.bool(forKey: "cat.allowShake")
         }
+        santaHat = defaults.bool(forKey: "cat.santaHat")
+        earHats = defaults.bool(forKey: "cat.earHats")
+        reindeerAntlers = defaults.bool(forKey: "cat.reindeerAntlers")
+        festiveScarf = defaults.bool(forKey: "cat.festiveScarf")
+        ornamentVisible = defaults.bool(forKey: "cat.ornamentVisible")
+        snowballVisible = defaults.bool(forKey: "cat.snowballVisible")
+        snowballGrow = defaults.bool(forKey: "cat.snowballGrow")
+        snowEffects = defaults.bool(forKey: "cat.snowEffects")
+        sleepSnowfall = defaults.bool(forKey: "cat.sleepSnowfall")
+        holidaySounds = defaults.bool(forKey: "cat.holidaySounds")
         if defaults.object(forKey: "cat.autoCheckUpdates") != nil {
             autoCheckUpdates = defaults.bool(forKey: "cat.autoCheckUpdates")
         }
@@ -169,6 +189,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(allowSleepSounds, forKey: "cat.allowSleepSounds")
         defaults.set(allowScrollRoll, forKey: "cat.allowScrollRoll")
         defaults.set(allowShake, forKey: "cat.allowShake")
+        defaults.set(santaHat, forKey: "cat.santaHat")
+        defaults.set(earHats, forKey: "cat.earHats")
+        defaults.set(reindeerAntlers, forKey: "cat.reindeerAntlers")
+        defaults.set(festiveScarf, forKey: "cat.festiveScarf")
+        defaults.set(ornamentVisible, forKey: "cat.ornamentVisible")
+        defaults.set(snowballVisible, forKey: "cat.snowballVisible")
+        defaults.set(snowballGrow, forKey: "cat.snowballGrow")
+        defaults.set(snowEffects, forKey: "cat.snowEffects")
+        defaults.set(sleepSnowfall, forKey: "cat.sleepSnowfall")
+        defaults.set(holidaySounds, forKey: "cat.holidaySounds")
         defaults.set(autoCheckUpdates, forKey: "cat.autoCheckUpdates")
         defaults.set(skippedVersion, forKey: "cat.skippedVersion")
         defaults.set(startupPromptShown, forKey: "cat.startupPromptShown")
@@ -186,7 +216,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "followSpeed": followSpeed,
             "sleepDelay": sleepDelay,
             "allowClickSwat": allowClickSwat,
-            "reducedMotion": reducedMotion
+            "reducedMotion": reducedMotion,
+            "santaHat": santaHat,
+            "earHats": earHats,
+            "reindeerAntlers": reindeerAntlers,
+            "festiveScarf": festiveScarf,
+            "ornamentVisible": ornamentVisible,
+            "snowballVisible": snowballVisible,
+            "snowballGrow": snowballGrow,
+            "snowEffects": snowEffects,
+            "sleepSnowfall": sleepSnowfall,
+            "holidaySounds": holidaySounds
         ])
     }
 
@@ -263,6 +303,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "allowSleepSounds": allowSleepSounds,
             "allowScrollRoll": allowScrollRoll,
             "allowShake": allowShake,
+            "santaHat": santaHat,
+            "earHats": earHats,
+            "reindeerAntlers": reindeerAntlers,
+            "festiveScarf": festiveScarf,
+            "ornamentVisible": ornamentVisible,
+            "snowballVisible": snowballVisible,
+            "snowballGrow": snowballGrow,
+            "snowEffects": snowEffects,
+            "sleepSnowfall": sleepSnowfall,
+            "holidaySounds": holidaySounds,
             "launchAtStartup": autostart,
             "autoCheckUpdates": autoCheckUpdates,
             "showStartupPrompt": !startupPromptShown && !autostart
@@ -455,6 +505,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 savePreferences()
             }
 
+        case "santaHat":
+            if let v = value as? Bool {
+                santaHat = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "earHats":
+            if let v = value as? Bool {
+                earHats = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "reindeerAntlers":
+            if let v = value as? Bool {
+                reindeerAntlers = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "festiveScarf":
+            if let v = value as? Bool {
+                festiveScarf = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "ornamentVisible":
+            if let v = value as? Bool {
+                ornamentVisible = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "snowballVisible":
+            if let v = value as? Bool {
+                snowballVisible = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "snowballGrow":
+            if let v = value as? Bool {
+                snowballGrow = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "snowEffects":
+            if let v = value as? Bool {
+                snowEffects = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "sleepSnowfall":
+            if let v = value as? Bool {
+                sleepSnowfall = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
+        case "holidaySounds":
+            if let v = value as? Bool {
+                holidaySounds = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
         case "launchAtStartup":
             if let v = value as? Bool {
                 startupPromptShown = true
@@ -493,6 +613,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         allowSleepSounds = true
         allowScrollRoll = true
         allowShake = true
+        santaHat = false
+        earHats = false
+        reindeerAntlers = false
+        festiveScarf = false
+        ornamentVisible = false
+        snowballVisible = false
+        snowballGrow = false
+        snowEffects = false
+        sleepSnowfall = false
+        holidaySounds = false
         autoCheckUpdates = true
         skippedVersion = ""
 
