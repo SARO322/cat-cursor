@@ -9,13 +9,45 @@ on:
       - 'scripts/**'
       - 'VERSION'
       - '.github/workflows/build-macos.yml'
+  schedule:
+    # Auto-retry every 30 minutes on GitHub's servers until CatCursor.dmg is attached to the current release
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  check-needed:
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if macOS release asset is still missing
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          VER="$(tr -d '[:space:]' < VERSION)"
+          TAG="v${VER}"
+          if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "CatCursor.dmg"; then
+            echo "CatCursor.dmg already published for $TAG — skipping macOS build."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "CatCursor.dmg not yet in $TAG — will attempt macOS build."
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build-macos:
+    needs: check-needed
+    if: needs.check-needed.outputs.needed == 'true'
     runs-on: macos-latest
     steps:
       - name: Checkout repository
