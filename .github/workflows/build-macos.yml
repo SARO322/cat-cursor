@@ -48,7 +48,7 @@ jobs:
   build-macos:
     needs: check-needed
     if: needs.check-needed.outputs.needed == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
