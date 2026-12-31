@@ -116,6 +116,12 @@
         }
       });
       controller.on('meow', (e) => audio.meow(e.loud, e.sleepy));
+      controller.on('bonk', ({ x, y }) => {
+        audio.bonk();
+        if (showClickRipples) {
+          ripples.push({ x, y, t: 0, s: effectiveScale() * 1.45, snow: snowEffects });
+        }
+      });
       controller.on('hit', ({ side, x, y }) => {
         audio.paw(side);
         const sc = effectiveScale();

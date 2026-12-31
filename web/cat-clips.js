@@ -289,7 +289,8 @@
   }
 
   // 6. Sleep (32 frames, 3.6s) & 7. LieDown (32 frames, 2.1s -> sleep)
-  const SLEEP_BASE = make({
+  // Three alternating sleep poses: 0 = Curled ball, 1 = Cat Loaf («Буханка»), 2 = Sploot («Супермен»)
+  const SLEEP_CURL = make({
     pelvis: { x: 6, y: 12, z: -15 },
     chest: { x: -2, y: 12, z: 5 },
     head: { x: 4, y: 14, z: 22, yaw: 52 * DEG, pitch: 10 * DEG, roll: 14 * DEG },
@@ -304,14 +305,68 @@
     shadow: { scale: 1.05 },
   });
 
+  const SLEEP_LOAF = make({
+    pelvis: { x: 0, y: 15, z: -13 },
+    chest: { x: 0, y: 16, z: 6 },
+    head: { x: 0, y: 26, z: 22, yaw: 5 * DEG, pitch: 18 * DEG, roll: 3 * DEG },
+    earL: { pitch: 10 * DEG, splay: 5 * DEG },
+    earR: { pitch: 10 * DEG, splay: 5 * DEG },
+    legFL: { x: 6, y: 0, z: 12, curl: 1 },
+    legFR: { x: -6, y: 0, z: 12, curl: 1 },
+    legBL: { x: 9, y: 0, z: -11, curl: 1 },
+    legBR: { x: -9, y: 0, z: -11, curl: 1 },
+    tail: { lift: -12 * DEG, side: 92 * DEG, curlUp: 0, curlSide: 132 * DEG },
+    eyes: { open: 0 },
+    shadow: { scale: 0.98 },
+  });
+
+  const SLEEP_SPLOOT = make({
+    pelvis: { x: 0, y: 10, z: -19 },
+    chest: { x: 0, y: 11, z: 7 },
+    head: { x: 0, y: 13, z: 25, yaw: 7 * DEG, pitch: 14 * DEG, roll: 5 * DEG },
+    earL: { pitch: 12 * DEG, splay: 10 * DEG },
+    earR: { pitch: 12 * DEG, splay: 8 * DEG },
+    legFL: { x: 7, y: 0, z: 34, curl: 0 },
+    legFR: { x: -7, y: 0, z: 34, curl: 0 },
+    legBL: { x: 7, y: 0, z: -36, curl: 0 },
+    legBR: { x: -7, y: 0, z: -36, curl: 0 },
+    tail: { lift: -14 * DEG, side: 14 * DEG, curlUp: 6 * DEG, curlSide: 18 * DEG },
+    eyes: { open: 0 },
+    shadow: { scale: 1.18 },
+  });
+
+  const SLEEP_BASE = SLEEP_CURL;
+  let sleepVariant = 0;
+
+  function getSleepBase() {
+    return sleepVariant === 1 ? SLEEP_LOAF : sleepVariant === 2 ? SLEEP_SPLOOT : SLEEP_CURL;
+  }
+
+  function nextSleepVariant() {
+    // Pick a different variant from the current one for natural variety
+    sleepVariant = (sleepVariant + 1 + (Math.random() < 0.5 ? 0 : 1)) % 3;
+    return sleepVariant;
+  }
+
   function poseSleep(u) {
-    const p = clonePose(SLEEP_BASE);
+    const p = clonePose(getSleepBase());
     const breath = 0.5 - 0.5 * cos1(u);
     p.root.squash = 1 + 0.035 * breath;
     p.chest.y += 1.3 * breath;
     p.pelvis.y += 1.0 * breath;
     p.head.y += 0.7 * (0.5 - 0.5 * cos1(u - 0.08));
-    p.tail.curlSide += 5 * DEG * breath;
+    if (sleepVariant === 1) {
+      // Cat Loaf: gentle drowsy head nod in rhythm with breathing
+      p.head.pitch += 4.5 * DEG * breath;
+      p.head.roll += 2 * DEG * sin1(u);
+      p.tail.curlSide += 4 * DEG * breath;
+    } else if (sleepVariant === 2) {
+      // Sploot: lazy slow tail tip sway
+      p.tail.side += 6 * DEG * sin1(u);
+      p.tail.curlSide += 8 * DEG * sin1(u - 0.15);
+    } else {
+      p.tail.curlSide += 5 * DEG * breath;
+    }
     const twitch = bump(u, 0.72, 0.03) + 0.6 * bump(u, 0.79, 0.03);
     p.earL.splay += 14 * DEG * twitch;
     p.fx.zzz = 1;
@@ -1015,5 +1070,7 @@
     MEOW: MEOW_TIMING,
     stretchAt,
     strideLength: { walk: WALK_SPEC.stride, run: RUN_SPEC.stride },
+    nextSleepVariant,
+    getSleepVariant: () => sleepVariant,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

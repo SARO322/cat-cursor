@@ -352,7 +352,7 @@
     let reducedMotion = !!opts.reducedMotion;
     let boundW = Infinity, boundH = Infinity;
 
-    const listeners = { state: new Set(), hit: new Set(), meow: new Set() };
+    const listeners = { state: new Set(), hit: new Set(), meow: new Set(), bonk: new Set() };
     const emit = (ev, payload) => {
       for (const fn of [...listeners[ev]]) fn(payload);
     };
@@ -436,12 +436,19 @@
     let meowOverlay = null;
     let grabState = null;
 
-    // Sleep ambient life: wake-up meow after >= 2 min sleep, sleepy mew every 3–5 min, sleep purr every 1.5–2.5 min
+    // Sleep ambient life: wake-up meow after >= 2 min sleep, sleepy mew every 3–5 min, sleep purr every 1.5–2.5 min,
+    // dreaming micro-twitches, and rare 3 AM monitor-edge zoomies (3–12 min sleep, 20–30 min cooldown)
     let sleepSec = 0;
     let nextSleepPurrAt = 0;
     let nextSleepMeowAt = 0;
     let sleepPurrRem = 0;
     let sleepMewVis = 0;
+    let sleepTwitchRem = 0;
+    let sleepTwitchClock = 0;
+    let nextSleepTwitchAt = 0;
+    let nextZoomieAt = 0;
+    let zoomieCooldownUntilMs = -1e9;
+    let edgeZoomie = null;
     let displayIdleSec = 0;
     let nextDisplayAt = 45 + Math.random() * 55;
     const randRange = (a, b) => a + Math.random() * (b - a);
@@ -449,9 +456,36 @@
       sleepSec = 0;
       sleepPurrRem = 0;
       sleepMewVis = 0;
+      sleepTwitchRem = 0;
+      sleepTwitchClock = 0;
       nextSleepPurrAt = randRange(90, 150);
       nextSleepMeowAt = randRange(180, 300);
+      nextSleepTwitchAt = randRange(22, 48);
+      nextZoomieAt = randRange(180, 720);
       if (abs(nextSleepMeowAt - nextSleepPurrAt) < 20) nextSleepMeowAt += 25;
+    };
+    const startEdgeZoomie = () => {
+      if (petType !== 'cat' || reducedMotion || !isFinite(boundW) || boundW < 220) return;
+      const sx = toScreenX(root.x);
+      let dir;
+      if (sx < boundW * 0.28) dir = 1;
+      else if (sx > boundW * 0.72) dir = -1;
+      else dir = Math.random() < 0.5 ? -1 : 1;
+      zoomieCooldownUntilMs = clockMs + randRange(20, 30) * 60 * 1000;
+      edgeZoomie = {
+        phase: clipState.name === 'sleep' || clipState.name === 'lieDown' ? 'wake' : 'alert',
+        t: 0,
+        dir,
+        targetYaw: dir > 0 ? PI / 2 : -PI / 2,
+        spd: 0,
+      };
+      if (edgeZoomie.phase === 'wake') {
+        switchClip('wake', 0.08);
+        clipState.full = false;
+      } else {
+        switchClip('idle', 0.1);
+        gait = 'idle';
+      }
     };
 
     const rollState = { d: 0, dir: 1, rate: 0, until: -1e9, demo: -1e9 };
@@ -610,6 +644,7 @@
         pointerMove(x, y, tMs);
       }
       demoOrbit = null;
+      edgeZoomie = null;
       pendingRestState = null;
       idleSec = 0;
       anchor.x = pointer.x;
@@ -733,9 +768,14 @@
     }
 
     function trigger(clipName) {
+      if (clipName === 'edgeZoomie') {
+        startEdgeZoomie();
+        return;
+      }
       if (grabState && grabState.until < Infinity) drop();
       if (!clips[clipName]) return;
       demoOrbit = null;
+      edgeZoomie = null;
       dash = null;
       autoTurn = null;
       pendingRestState = null;
@@ -1382,6 +1422,14 @@
           sleepSec += dt;
           if (sleepPurrRem > 0) sleepPurrRem = max(0, sleepPurrRem - dt);
           if (sleepMewVis > 0) sleepMewVis = max(0, sleepMewVis - dt);
+          if (sleepTwitchRem > 0) {
+            sleepTwitchRem = max(0, sleepTwitchRem - dt);
+            sleepTwitchClock += dt;
+          } else if (petType === 'cat' && !reducedMotion && sleepSec >= nextSleepTwitchAt) {
+            sleepTwitchRem = randRange(1.8, 2.6);
+            sleepTwitchClock = 0;
+            nextSleepTwitchAt = sleepSec + randRange(25, 55);
+          }
           if (config.allowSleepSounds) {
             if (sleepSec >= nextSleepPurrAt && sleepMewVis <= 0) {
               sleepPurrRem = randRange(3.2, 4.2);
@@ -1393,6 +1441,17 @@
               nextSleepMeowAt = sleepSec + randRange(180, 300);
               if (abs(nextSleepPurrAt - nextSleepMeowAt) < 20) nextSleepPurrAt = max(nextSleepPurrAt, nextSleepMeowAt + 25);
             }
+          }
+          if (
+            !edgeZoomie &&
+            petType === 'cat' &&
+            !reducedMotion &&
+            isFinite(boundW) &&
+            boundW >= 220 &&
+            clockMs >= zoomieCooldownUntilMs &&
+            sleepSec >= nextZoomieAt
+          ) {
+            startEdgeZoomie();
           }
         }
       } else if (cur.name === 'loading') {
@@ -1426,8 +1485,15 @@
         anchor.y = pointer.y;
         wakeSlop = 0;
         if (autoTurn && movedFromAnchor > 0) autoTurn = null;
+        if (edgeZoomie) {
+          edgeZoomie = null;
+          gait = 'idle';
+        }
       }
-      if (activeSwat || dash || demoOrbit) idleSec = min(idleSec, 0.05);
+      if (pointerMoved && edgeZoomie) {
+        edgeZoomie = null;
+      }
+      if (activeSwat || dash || demoOrbit || edgeZoomie) idleSec = min(idleSec, 0.05);
 
       const wantLoading = loadingActive || clockMs < loadingUntilMs;
       const holdShakeCenter = !grabState && shakeInfo.n >= 2 && !isSpinClip(clipState.name) && !demoOrbit;
@@ -1519,8 +1585,83 @@
         }
       }
 
+      // Sleep Easter Egg: 3 AM zoomies straight into the physical monitor edge
+      if (edgeZoomie) {
+        if (wantLoading || activeSwat || grabState || reducedMotion || petType !== 'cat') {
+          edgeZoomie = null;
+        } else {
+          edgeZoomie.t += dt;
+          if (edgeZoomie.phase === 'wake') {
+            vel.x = vel.z = 0;
+            if (clipState.name === 'idle' || edgeZoomie.t > 0.75) {
+              if (clipState.name !== 'idle') switchClip('idle', 0.08);
+              gait = 'idle';
+              edgeZoomie.phase = 'alert';
+              edgeZoomie.t = 0;
+            }
+          } else if (edgeZoomie.phase === 'alert') {
+            vel.x = vel.z = 0;
+            yaw = wrap(yaw + wrap(edgeZoomie.targetYaw - yaw) * (1 - exp(-dt / 0.07)));
+            desiredYaw = yaw;
+            if (edgeZoomie.t >= 0.42) {
+              edgeZoomie.phase = 'sprint';
+              edgeZoomie.t = 0;
+              edgeZoomie.spd = 180 / max(scale, 0.5);
+              gait = 'run';
+              gaitPhase = 0;
+              startBlend(0.08);
+            }
+          } else if (edgeZoomie.phase === 'sprint') {
+            const maxSpd = 760 / max(scale, 0.5);
+            edgeZoomie.spd = min(maxSpd, edgeZoomie.spd + (1550 / max(scale, 0.5)) * dt);
+            vel.x = edgeZoomie.dir * edgeZoomie.spd;
+            vel.z = 0;
+            root.x += vel.x * dt;
+            yaw = edgeZoomie.targetYaw;
+            desiredYaw = yaw;
+            const edgePad = 24 * scale;
+            const sx = toScreenX(root.x);
+            const hitEdge = edgeZoomie.dir > 0 ? sx >= boundW - edgePad : sx <= edgePad;
+            if (hitEdge || edgeZoomie.t > 4.0) {
+              if (hitEdge) {
+                root.x = toWorldX(edgeZoomie.dir > 0 ? boundW - edgePad : edgePad);
+              }
+              vel.x = vel.z = 0;
+              gait = 'idle';
+              startBlend(0.06);
+              emit('bonk', {
+                dir: edgeZoomie.dir,
+                x: edgeZoomie.dir > 0 ? boundW - 4 : 4,
+                y: toScreenY(root.z),
+              });
+              edgeZoomie.phase = 'bonk';
+              edgeZoomie.t = 0;
+            }
+          } else if (edgeZoomie.phase === 'bonk') {
+            const u = min(1, edgeZoomie.t / 0.34);
+            const rebound = (115 / max(scale, 0.5)) * (1 - u);
+            root.x -= edgeZoomie.dir * rebound * dt;
+            vel.x = vel.z = 0;
+            if (u >= 1) {
+              edgeZoomie.phase = 'recover';
+              edgeZoomie.t = 0;
+            }
+          } else if (edgeZoomie.phase === 'recover') {
+            vel.x = vel.z = 0;
+            if (edgeZoomie.t >= 1.35) {
+              edgeZoomie = null;
+              gait = 'idle';
+              idlePhase = 0;
+              idleSec = 0;
+              anchor.x = pointer.x;
+              anchor.y = pointer.y;
+            }
+          }
+        }
+      }
+
       // Sub-stepped locomotion <= 6 ms
-      if (clipState.name !== 'spinFall' && clipState.name !== 'display' && !isRestClip(clipState.name) && !(clipState.name === 'wake' && clipState.full)) {
+      if (!edgeZoomie && clipState.name !== 'spinFall' && clipState.name !== 'display' && !isRestClip(clipState.name) && !(clipState.name === 'wake' && clipState.full)) {
         const steps = max(1, Math.ceil(dt / 0.006));
         const subDt = dt / steps;
         let avgVx = 0, avgVz = 0;
@@ -1555,7 +1696,7 @@
 
       // Gait hysteresis: idle <-> walk <-> run
       const screenSpeed = smoothedSpeed * tiltScale;
-      if (clipState.name === 'idle') {
+      if (clipState.name === 'idle' && !edgeZoomie) {
         const prevGait = gait;
         if (grabState && gait === 'run') gait = 'walk';
         stopTimer = screenSpeed < TUNE.walkOff ? stopTimer + dt : 0;
@@ -1702,6 +1843,49 @@
         }
         if (sleepPurrRem > 0) {
           pose.fx.purr = max(pose.fx.purr, 0.45);
+        }
+        if (sleepTwitchRem > 0 && petType === 'cat' && !reducedMotion) {
+          // Dreaming of hunting: quick little paw, ear & head micro-twitches
+          const env = min(1, sleepTwitchRem * 2.5) * min(1, sleepTwitchClock * 4);
+          const f1 = sin(sleepTwitchClock * 26);
+          const f2 = sin(sleepTwitchClock * 31 + 1.4);
+          pose.legFL.y += max(0, f1) * 2.4 * env;
+          pose.legFL.z += f1 * 2.2 * env;
+          pose.legFR.y += max(0, -f1) * 2.2 * env;
+          pose.legFR.z += -f1 * 2.0 * env;
+          pose.legBL.z += f2 * 1.4 * env;
+          pose.legBR.z += -f2 * 1.4 * env;
+          pose.earL.splay += 0.22 * abs(f2) * env;
+          pose.earR.splay += 0.18 * abs(f1) * env;
+          pose.head.roll += 0.045 * f2 * env;
+        }
+      }
+
+      if (edgeZoomie) {
+        if (edgeZoomie.phase === 'alert') {
+          pose.eyes.open = 1;
+          pose.earL.pitch = -0.18;
+          pose.earR.pitch = -0.18;
+          pose.root.squash = 0.94;
+        } else if (edgeZoomie.phase === 'bonk') {
+          const u = min(1, edgeZoomie.t / 0.34);
+          const impact = 1 - u;
+          pose.root.squash = 1 - 0.28 * impact * impact;
+          pose.head.pitch += 0.28 * impact;
+          pose.eyes.dizzy = 1;
+          pose.eyes.open = 1;
+          pose.fx.stars = 1;
+          pose.fx.phase = frac(edgeZoomie.t * 2.2);
+          pose.earL.pitch = 0.45 * impact;
+          pose.earR.pitch = 0.45 * impact;
+        } else if (edgeZoomie.phase === 'recover') {
+          const u = min(1, edgeZoomie.t / 1.35);
+          const fade = 1 - u;
+          pose.eyes.dizzy = fade > 0.2 ? fade : 0;
+          pose.fx.stars = fade;
+          pose.fx.phase = frac(edgeZoomie.t * 1.8);
+          pose.head.roll += 0.26 * sin(u * PI * 6) * fade;
+          pose.head.yaw += 0.16 * cos(u * PI * 5) * fade;
         }
       }
 

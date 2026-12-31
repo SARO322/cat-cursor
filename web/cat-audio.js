@@ -960,6 +960,40 @@
       }
     }
 
+    function playBonk() {
+      if (!ensureContext()) return;
+      if (!throttle('bonk', 0.25)) return;
+      const now = ctx.currentTime;
+
+      // Comedic muffled wall thud ("bonk!")
+      const thud = ctx.createOscillator();
+      thud.type = 'triangle';
+      thud.frequency.setValueAtTime(195, now);
+      thud.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+      const thudGain = ctx.createGain();
+      thudGain.gain.setValueAtTime(0.0001, now);
+      thudGain.gain.linearRampToValueAtTime(0.42, now + 0.008);
+      thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      thud.connect(thudGain);
+      thudGain.connect(masterGain);
+      thud.start(now);
+      thud.stop(now + 0.24);
+
+      // Subtle hollow woody knock harmonic
+      const knock = ctx.createOscillator();
+      knock.type = 'sine';
+      knock.frequency.setValueAtTime(420, now);
+      knock.frequency.exponentialRampToValueAtTime(210, now + 0.07);
+      const knockGain = ctx.createGain();
+      knockGain.gain.setValueAtTime(0.0001, now);
+      knockGain.gain.linearRampToValueAtTime(0.18, now + 0.004);
+      knockGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+      knock.connect(knockGain);
+      knockGain.connect(masterGain);
+      knock.start(now);
+      knock.stop(now + 0.11);
+    }
+
     function stopAllLoops() {
       for (const k in activeLoops) setLoop(k, false);
     }
@@ -1001,6 +1035,7 @@
       rub: playRub,
       drop: playDrop,
       fall: playFall,
+      bonk: playBonk,
       bell: playBell,
       ornament: playOrnamentChime,
       snow: playSnowCrunch,
