@@ -79,6 +79,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private bool _holidaySounds;
     private bool _autoCheckUpdates = true;
     private string _skippedVersion = "";
+    private string _lastNotifiedVersion = "";
     private bool _startupPromptShown;
 
     // Dynamic tray menu items (compact)
@@ -199,7 +200,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
             _firstRunTimer.Start();
         }
 
-        // Update checker timers: initial check after 8s, then every 12h
+        // Update checker timers: initial check after 8s, then every 3h
         _initialUpdateTimer = new System.Windows.Forms.Timer { Interval = 8000 };
         _initialUpdateTimer.Tick += (_, _) =>
         {
@@ -211,7 +212,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         };
         _initialUpdateTimer.Start();
 
-        _periodicUpdateTimer = new System.Windows.Forms.Timer { Interval = 12 * 60 * 60 * 1000 };
+        _periodicUpdateTimer = new System.Windows.Forms.Timer { Interval = 3 * 60 * 60 * 1000 };
         _periodicUpdateTimer.Tick += (_, _) =>
         {
             if (_autoCheckUpdates)
@@ -762,6 +763,10 @@ internal sealed class CatCursorAppContext : ApplicationContext
 
     private void OnUpdateAvailable(string version, string notes)
     {
+        if (string.Equals(_lastNotifiedVersion, version, StringComparison.OrdinalIgnoreCase))
+            return;
+        _lastNotifiedVersion = version;
+
         if (!_overlay.IsDisposed && _overlay.IsHandleCreated)
         {
             _overlay.BeginInvoke(() =>

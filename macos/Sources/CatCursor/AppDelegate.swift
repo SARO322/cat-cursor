@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var holidaySounds: Bool = false
     private var autoCheckUpdates: Bool = true
     private var skippedVersion: String = ""
+    private var lastNotifiedVersion: String = ""
     private var startupPromptShown: Bool = false
 
     // Dynamic menu items (compact)
@@ -84,13 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        // Background update check: 8s after launch + every 12h
+        // Background update check: 8s after launch + every 3h
         DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
             guard let self, self.autoCheckUpdates else { return }
             self.updater.checkForUpdates(manual: false, skippedVersion: self.skippedVersion)
         }
 
-        periodicUpdateTimer = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in
+        periodicUpdateTimer = Timer.scheduledTimer(withTimeInterval: 3 * 3600, repeats: true) { [weak self] _ in
             guard let self, self.autoCheckUpdates else { return }
             self.updater.checkForUpdates(manual: false, skippedVersion: self.skippedVersion)
         }
@@ -319,6 +320,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         updater.onUpdateAvailable = { [weak self] version, _ in
             guard let self else { return }
+            if self.lastNotifiedVersion.caseInsensitiveCompare(version) == .orderedSame {
+                return
+            }
+            self.lastNotifiedVersion = version
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "Доступно обновление Cat Cursor v\(version)"
