@@ -1675,23 +1675,73 @@
               edgeZoomie.t = 0;
             }
           } else if (edgeZoomie.phase === 'bonk') {
-            const u = min(1, edgeZoomie.t / 0.34);
-            const rebound = (115 / max(scale, 0.5)) * (1 - u);
+            const u = min(1, edgeZoomie.t / 0.22);
+            const rebound = (70 / max(scale, 0.5)) * (1 - u);
             root.x -= edgeZoomie.dir * rebound * dt;
             vel.x = vel.z = 0;
             if (u >= 1) {
+              edgeZoomie.phase = 'tumble';
+              edgeZoomie.t = 0;
+              startBlend(0.08);
+            }
+          } else if (edgeZoomie.phase === 'tumble') {
+            const u = min(1, edgeZoomie.t / 0.68);
+            const bounceSpd = (230 / max(scale, 0.5)) * (1 - 0.45 * u);
+            root.x -= edgeZoomie.dir * bounceSpd * dt;
+            vel.x = -edgeZoomie.dir * bounceSpd;
+            vel.z = 0;
+            if (u >= 1) {
+              vel.x = vel.z = 0;
+              gait = 'idle';
+              startBlend(0.12);
               edgeZoomie.phase = 'recover';
               edgeZoomie.t = 0;
             }
           } else if (edgeZoomie.phase === 'recover') {
             vel.x = vel.z = 0;
-            if (edgeZoomie.t >= 1.35) {
-              edgeZoomie = null;
+            if (edgeZoomie.t >= 1.15) {
+              // Smoothly trot/run back toward the cursor instead of snapping
+              edgeZoomie.phase = 'return';
+              edgeZoomie.t = 0;
+              edgeZoomie.spd = 90 / max(scale, 0.5);
+              gait = 'walk';
+              gaitPhase = 0;
+              startBlend(0.14);
+            }
+          } else if (edgeZoomie.phase === 'return') {
+            const dx = ptrWX - root.x;
+            const dz = ptrWZ - root.z;
+            const dist = hypot(dx, dz);
+            const stopDist = getFollowReach() + 6;
+            if (dist <= stopDist || edgeZoomie.t > 5.0) {
+              vel.x = vel.z = 0;
               gait = 'idle';
               idlePhase = 0;
               idleSec = 0;
+              aimWorld = { x: ptrWX, z: ptrWZ };
               anchor.x = pointer.x;
               anchor.y = pointer.y;
+              dash = null;
+              startBlend(0.16);
+              edgeZoomie = null;
+            } else {
+              const targetAng = atan2(dx, dz);
+              yaw = wrap(yaw + wrap(targetAng - yaw) * (1 - exp(-dt / 0.1)));
+              desiredYaw = yaw;
+              const desiredSpd = min(380 / max(scale, 0.5), max(110 / max(scale, 0.5), (dist - stopDist) * 2.2));
+              edgeZoomie.spd += (desiredSpd - edgeZoomie.spd) * (1 - exp(-dt / 0.14));
+              const stepDist = min(dist - stopDist, edgeZoomie.spd * dt);
+              const nx = dx / dist, nz = dz / dist;
+              root.x += nx * stepDist;
+              root.z += nz * stepDist;
+              vel.x = nx * edgeZoomie.spd;
+              vel.z = nz * edgeZoomie.spd;
+              const nextGait = edgeZoomie.spd * scale > 230 ? 'run' : 'walk';
+              if (gait !== nextGait) {
+                gait = nextGait;
+                gaitPhase = matchGaitPhase(gait);
+                startBlend(0.11);
+              }
             }
           }
         }
@@ -1709,7 +1759,7 @@
         }
         vel.x = avgVx;
         vel.z = avgVz;
-      } else {
+      } else if (!edgeZoomie) {
         vel.x = vel.z = 0;
         yawVel *= exp(-dt / 0.05);
       }
@@ -1905,18 +1955,30 @@
           pose.earR.pitch = -0.18;
           pose.root.squash = 0.94;
         } else if (edgeZoomie.phase === 'bonk') {
-          const u = min(1, edgeZoomie.t / 0.34);
+          const u = min(1, edgeZoomie.t / 0.22);
           const impact = 1 - u;
-          pose.root.squash = 1 - 0.28 * impact * impact;
-          pose.head.pitch += 0.28 * impact;
+          pose.root.squash = 1 - 0.3 * impact * impact;
+          pose.head.pitch += 0.3 * impact;
+          pose.eyes.dizzy = 1;
+          pose.eyes.open = 1;
+          pose.fx.stars = 1;
+          pose.fx.phase = frac(edgeZoomie.t * 2.4);
+          pose.earL.pitch = 0.45 * impact;
+          pose.earR.pitch = 0.45 * impact;
+        } else if (edgeZoomie.phase === 'tumble') {
+          const u = min(1, edgeZoomie.t / 0.68);
+          // Backward mid-air somersault bouncing off the monitor edge
+          pose = clips.roll.pose(frac(1 - u));
+          const arc = sin(PI * u);
+          pose.root.y += 28 * arc;
+          pose.shadow.scale *= 1 - 0.22 * arc;
+          pose.shadow.alpha *= 1 - 0.35 * arc;
           pose.eyes.dizzy = 1;
           pose.eyes.open = 1;
           pose.fx.stars = 1;
           pose.fx.phase = frac(edgeZoomie.t * 2.2);
-          pose.earL.pitch = 0.45 * impact;
-          pose.earR.pitch = 0.45 * impact;
         } else if (edgeZoomie.phase === 'recover') {
-          const u = min(1, edgeZoomie.t / 1.35);
+          const u = min(1, edgeZoomie.t / 1.15);
           const fade = 1 - u;
           pose.eyes.dizzy = fade > 0.2 ? fade : 0;
           pose.fx.stars = fade;
