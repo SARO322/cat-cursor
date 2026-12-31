@@ -55,6 +55,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
     private bool _soundEnabled = true;
     private int _volume = 60;
     private bool _yarnVisible;
+    private bool _walnutVisible;
     private double _catScale = 1.0;
     private int _catOpacity = 100;
     private bool _showClickRipples = true;
@@ -288,6 +289,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
             catOpacity = _catOpacity,
             hideCursor = _hideCursor,
             yarnVisible = _yarnVisible,
+            walnutVisible = _walnutVisible,
             showClickRipples = _showClickRipples,
             cursorDistance = _cursorDistance,
             followSpeed = _followSpeed,
@@ -635,6 +637,15 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 }
                 break;
 
+            case "walnutVisible":
+                if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    _walnutVisible = val.GetBoolean();
+                    PushConfigToOverlay();
+                    SavePreferences();
+                }
+                break;
+
             case "snowballVisible":
                 if (val.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -710,6 +721,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         _soundEnabled = true;
         _volume = 60;
         _yarnVisible = false;
+        _walnutVisible = false;
         _catScale = 1.0;
         _catOpacity = 100;
         _showClickRipples = true;
@@ -812,6 +824,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
             reindeerAntlers = _reindeerAntlers,
             festiveScarf = _festiveScarf,
             ornamentVisible = _ornamentVisible,
+            walnutVisible = _walnutVisible,
             snowballVisible = _snowballVisible,
             snowballGrow = _snowballGrow,
             snowEffects = _snowEffects,
@@ -1052,6 +1065,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
         public double CatScale { get; set; } = 1.0;
         public int CatOpacity { get; set; } = 100;
         public bool YarnVisible { get; set; }
+        public bool WalnutVisible { get; set; }
         public bool ShowClickRipples { get; set; } = true;
         public int CursorDistance { get; set; }
         public double FollowSpeed { get; set; } = 1.0;
@@ -1093,6 +1107,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
             if (model.CatScale >= 0.5 && model.CatScale <= 1.8) _catScale = model.CatScale;
             _catOpacity = Math.Clamp(model.CatOpacity, 30, 100);
             _yarnVisible = model.YarnVisible;
+            _walnutVisible = model.WalnutVisible;
             _showClickRipples = model.ShowClickRipples;
             _cursorDistance = Math.Clamp(model.CursorDistance, 0, 100);
             if (model.FollowSpeed >= 0.5 && model.FollowSpeed <= 2.0) _followSpeed = model.FollowSpeed;
@@ -1139,6 +1154,7 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 CatScale = _catScale,
                 CatOpacity = _catOpacity,
                 YarnVisible = _yarnVisible,
+                WalnutVisible = _walnutVisible,
                 ShowClickRipples = _showClickRipples,
                 CursorDistance = _cursorDistance,
                 FollowSpeed = _followSpeed,

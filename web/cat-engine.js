@@ -3409,6 +3409,243 @@
     };
   }
 
+  // =========================================================================
+  // 6b. Interactive 3D-Rotated Sticker Walnut Toy (Hyacinth Macaw Exclusive)
+  // =========================================================================
+  function createWalnutToy() {
+    const ball = {
+      x: 0,
+      z: 0,
+      y: 0,
+      vx: 0,
+      vz: 0,
+      vy: 0,
+      r: 16,
+      m: [0.94, 0.14, 0.31, -0.18, 0.97, 0.13, -0.28, -0.18, 0.94],
+    };
+    const box = { x0: 0, x1: 1, z0: 0, z1: 1 };
+    let initialized = false;
+    let bounceCb = null;
+
+    // Precompute walnut meridian seam + organic shell ridges on unit sphere
+    const seamPts = [];
+    for (let i = 0; i <= 32; i++) {
+      const a = (i / 32) * TAU;
+      seamPts.push([Math.sin(a) * 0.06, Math.cos(a), Math.sin(a) * 0.99]);
+    }
+    const ridges = [];
+    for (let side of [-1, 1]) {
+      for (let k = 0; k < 3; k++) {
+        const pts = [];
+        const baseAz = side * (0.55 + k * 0.38);
+        for (let i = 0; i <= 12; i++) {
+          const u = (i / 12) * 2 - 1;
+          const lat = u * 1.15;
+          const az = baseAz + Math.sin(u * 4.2 + k) * 0.16;
+          const cl = Math.cos(lat);
+          pts.push([Math.sin(az) * cl, Math.sin(lat), Math.cos(az) * cl]);
+        }
+        ridges.push(pts);
+      }
+    }
+
+    function setBounds(left, width, topY, botY, scale = 1, reset = false) {
+      ball.r = 14.5 * scale;
+      if (reset) {
+        initialized = false;
+        ball.vx = ball.vz = ball.vy = ball.y = 0;
+      }
+      const pad = ball.r + 8;
+      box.x0 = left + pad;
+      box.x1 = left + width - pad - ball.r * 0.4;
+      box.z0 = (topY + pad * 1.2) / SE;
+      box.z1 = (botY - ball.r * 0.6) / SE;
+
+      if (!initialized) {
+        initialized = true;
+        ball.x = left + width * (width < 560 ? 0.46 : 0.42);
+        ball.z = (topY + (botY - topY) * (width < 560 ? 0.82 : 0.7)) / SE;
+      }
+      ball.x = clamp(ball.x, box.x0, box.x1);
+      ball.z = clamp(ball.z, box.z0, box.z1);
+    }
+
+    function rollMatrix(dx, dz) {
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1e-4) return;
+      const ang = dist / ball.r;
+      const ax = dz / dist, az = -dx / dist;
+      const c = Math.cos(ang), s = Math.sin(ang), k = 1 - c;
+      const rot = [
+        k * ax * ax + c, -s * az, k * ax * az,
+        s * az, c, -s * ax,
+        k * ax * az, s * ax, k * az * az + c,
+      ];
+      const m = ball.m;
+      const next = [];
+      for (let r = 0; r < 3; r++) {
+        for (let col = 0; col < 3; col++) {
+          next.push(rot[r * 3] * m[col] + rot[r * 3 + 1] * m[3 + col] + rot[r * 3 + 2] * m[6 + col]);
+        }
+      }
+      ball.m = next;
+    }
+
+    function push(vx, vz, vy) {
+      ball.vx += vx;
+      ball.vz += vz;
+      ball.vy = Math.max(ball.vy, vy || 0);
+      const spd = Math.hypot(ball.vx, ball.vz);
+      if (spd > 1550) {
+        ball.vx *= 1550 / spd;
+        ball.vz *= 1550 / spd;
+      }
+    }
+
+    function carry(wx, wz, dt) {
+      if (dt > 0) {
+        ball.vx = (wx - ball.x) / dt;
+        ball.vz = (wz - ball.z) / dt;
+        rollMatrix(wx - ball.x, wz - ball.z);
+      }
+      ball.x = clamp(wx, box.x0, box.x1);
+      ball.z = clamp(wz, box.z0, box.z1);
+      ball.y = ball.vy = 0;
+    }
+
+    function notifyBounce(speed) {
+      if (bounceCb && speed > 75) {
+        bounceCb(clamp(speed / 520, 0.35, 1.15));
+      }
+    }
+
+    function step(dt, carried = false) {
+      if (carried) return;
+      const damp = Math.exp(-dt * (ball.y > 0.5 ? 0.55 : 2.1));
+      ball.vx *= damp;
+      ball.vz *= damp;
+      if (Math.hypot(ball.vx, ball.vz) < 4) ball.vx = ball.vz = 0;
+
+      const ox = ball.x, oz = ball.z;
+      ball.x += ball.vx * dt;
+      ball.z += ball.vz * dt;
+      if (ball.y > 0 || ball.vy !== 0) {
+        ball.vy -= 1450 * dt;
+        ball.y += ball.vy * dt;
+        if (ball.y <= 0) {
+          const hitSpd = Math.abs(ball.vy);
+          ball.y = 0;
+          if (hitSpd > 110) notifyBounce(hitSpd * 0.75);
+          ball.vy = hitSpd > 90 ? hitSpd * 0.42 : 0;
+        }
+      }
+
+      if (ball.x < box.x0) { ball.x = box.x0; notifyBounce(Math.abs(ball.vx)); ball.vx = Math.abs(ball.vx) * 0.72; }
+      if (ball.x > box.x1) { ball.x = box.x1; notifyBounce(Math.abs(ball.vx)); ball.vx = -Math.abs(ball.vx) * 0.72; }
+      if (ball.z < box.z0) { ball.z = box.z0; notifyBounce(Math.abs(ball.vz)); ball.vz = Math.abs(ball.vz) * 0.72; }
+      if (ball.z > box.z1) { ball.z = box.z1; notifyBounce(Math.abs(ball.vz)); ball.vz = -Math.abs(ball.vz) * 0.72; }
+
+      rollMatrix(ball.x - ox, ball.z - oz);
+    }
+
+    function draw(ctx) {
+      const r = ball.r;
+      const gx = ball.x;
+      const gy = ball.z * SE;
+      const cy = gy - (r + ball.y) * CE;
+      const hFrac = clamp(ball.y / (r * 3), 0, 1);
+      const m = ball.m;
+
+      ctx.save();
+      // Ground shadow
+      ctx.beginPath();
+      ctx.ellipse(gx, gy + r * 0.08, r * (0.98 - 0.34 * hFrac), r * SE * (1.05 - 0.34 * hFrac), 0, 0, TAU);
+      ctx.fillStyle = `rgba(0,0,0,${0.17 * (1 - 0.55 * hFrac)})`;
+      ctx.fill();
+
+      const rx = r * 1.07;
+      const ry = r * 0.94;
+      const traceNut = () => {
+        ctx.beginPath();
+        ctx.ellipse(gx, cy, rx, ry, 0, 0, TAU);
+      };
+
+      // White sticker outline
+      traceNut();
+      ctx.lineWidth = Math.max(3.6, r * 0.24);
+      ctx.strokeStyle = '#F6F6F3';
+      ctx.stroke();
+
+      // Warm walnut shell gradient
+      traceNut();
+      const grad = ctx.createRadialGradient(gx - r * 0.32, cy - r * 0.34, r * 0.14, gx, cy, r * 1.15);
+      grad.addColorStop(0, '#D9A066');
+      grad.addColorStop(0.55, '#B3743B');
+      grad.addColorStop(1, '#7A481F');
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Clip to walnut body and project 3D seam & shell grooves
+      ctx.save();
+      traceNut();
+      ctx.clip();
+
+      const draw3dCurve = (pts, strokeStyle, lw) => {
+        ctx.strokeStyle = strokeStyle;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        let open = false;
+        ctx.beginPath();
+        for (const p of pts) {
+          const tx = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
+          const ty = m[3] * p[0] + m[4] * p[1] + m[5] * p[2];
+          const tz = m[6] * p[0] + m[7] * p[1] + m[8] * p[2];
+          if (tz > -0.05) {
+            const sx = gx + tx * rx;
+            const sy = cy - ty * ry;
+            if (!open) { ctx.moveTo(sx, sy); open = true; }
+            else ctx.lineTo(sx, sy);
+          } else {
+            open = false;
+          }
+        }
+        ctx.stroke();
+      };
+
+      // Organic carved grooves
+      for (const ridge of ridges) {
+        draw3dCurve(ridge, 'rgba(72, 39, 14, 0.42)', Math.max(1.2, r * 0.085));
+      }
+      // Iconic walnut center seam (dark groove + light lip)
+      draw3dCurve(seamPts, '#5C3212', Math.max(1.9, r * 0.13));
+      draw3dCurve(seamPts, 'rgba(242, 198, 148, 0.48)', Math.max(0.85, r * 0.055));
+
+      // Subtle glossy top highlight
+      ctx.beginPath();
+      ctx.ellipse(gx - r * 0.28, cy - r * 0.34, r * 0.28, r * 0.15, -0.5, 0, TAU);
+      ctx.fillStyle = 'rgba(255, 236, 210, 0.26)';
+      ctx.fill();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    return {
+      b: ball,
+      bounds: setBounds,
+      step,
+      push,
+      carry,
+      draw,
+      onBounce(fn) {
+        bounceCb = fn;
+      },
+      hit(x, y) {
+        return Math.hypot(x - ball.x, y - (ball.z * SE - (ball.r + ball.y) * CE)) <= ball.r + 12;
+      },
+    };
+  }
+
   global.CatController = {
     create: createController,
     Shake: ShakeDetector,
@@ -3425,6 +3662,10 @@
 
   global.SnowballToy = {
     create: createSnowballToy,
+  };
+
+  global.WalnutToy = {
+    create: createWalnutToy,
   };
 
   global.HolidayEffects = {

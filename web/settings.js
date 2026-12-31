@@ -48,6 +48,8 @@
     opacityChips: Array.from(document.querySelectorAll('[data-opacity]')),
     hideCursor: $('opt-hide-cursor'),
     yarn: $('opt-yarn'),
+    walnut: $('opt-walnut'),
+    walnutBlock: $('walnut-block'),
     clickRipples: $('opt-click-ripples'),
     ripplesRow: $('ripples-row'),
 
@@ -109,6 +111,7 @@
     catOpacity: 100,
     hideCursor: false,
     yarnVisible: false,
+    walnutVisible: false,
     showClickRipples: true,
     cursorDistance: 0,
     followSpeed: 1.0,
@@ -245,6 +248,8 @@
 
     el.hideCursor.checked = !!state.hideCursor;
     el.yarn.checked = !!state.yarnVisible;
+    if (el.walnutBlock) el.walnutBlock.toggleAttribute('hidden', !isMacaw);
+    if (el.walnut) el.walnut.checked = !!state.walnutVisible;
     el.clickRipples.checked = !!state.showClickRipples;
     el.ripplesRow.classList.toggle('disabled', !state.allowClickSwat);
 
@@ -458,6 +463,7 @@
   el.reindeerAntlers.addEventListener('change', () => updateSetting('reindeerAntlers', el.reindeerAntlers.checked));
   el.festiveScarf.addEventListener('change', () => updateSetting('festiveScarf', el.festiveScarf.checked));
   el.ornamentVisible.addEventListener('change', () => updateSetting('ornamentVisible', el.ornamentVisible.checked));
+  if (el.walnut) el.walnut.addEventListener('change', () => updateSetting('walnutVisible', el.walnut.checked));
   el.snowballVisible.addEventListener('change', () => updateSetting('snowballVisible', el.snowballVisible.checked));
   el.snowballGrow.addEventListener('change', () => updateSetting('snowballGrow', el.snowballGrow.checked));
   el.snowEffects.addEventListener('change', () => updateSetting('snowEffects', el.snowEffects.checked));

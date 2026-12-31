@@ -963,6 +963,58 @@
       tap.stop(now + 0.035);
     }
 
+    function playWalnutKnock(intensity = 1, kind = 'peck') {
+      if (!ensureContext() || !throttle('walnut', kind === 'bounce' ? 0.075 : 0.055)) return;
+      const now = ctx.currentTime;
+      const vary = 0.92 + Math.random() * 0.16;
+      const gainScale = clamp(intensity, 0.35, 1.35);
+
+      if (kind === 'bounce') {
+        // Muted wooden thud when bouncing off screen edges or floor
+        const thud = ctx.createOscillator();
+        thud.type = 'triangle';
+        thud.frequency.setValueAtTime(410 * vary, now);
+        thud.frequency.exponentialRampToValueAtTime(165 * vary, now + 0.048);
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0.0001, now);
+        tg.gain.exponentialRampToValueAtTime(0.18 * gainScale, now + 0.004);
+        tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+        thud.connect(tg); tg.connect(masterGain);
+        thud.start(now); thud.stop(now + 0.06);
+        return;
+      }
+
+      // Crisp resonant walnut shell knock on beak peck / nudge
+      const crack = ctx.createBufferSource();
+      crack.buffer = whiteNoiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2850 * vary;
+      bp.Q.value = 2.6;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0001, now);
+      cg.gain.exponentialRampToValueAtTime(0.28 * gainScale, now + 0.002);
+      cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+      crack.connect(bp); bp.connect(cg); cg.connect(masterGain);
+      crack.start(now, Math.random() * 0.5); crack.stop(now + 0.022);
+
+      for (const [f0, f1, amp, dur] of [
+        [1180 * vary, 620 * vary, 0.22, 0.055],
+        [540 * vary, 260 * vary, 0.24, 0.065],
+      ]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f0, now);
+        osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(amp * gainScale, now + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.008);
+        osc.connect(g); g.connect(masterGain);
+        osc.start(now); osc.stop(now + dur + 0.015);
+      }
+    }
+
     function playSnowCrunch(intensity = 1) {
       if (!holidaySounds || !ensureContext() || !throttle('snow', 0.11)) return;
       const now = ctx.currentTime;
@@ -1297,6 +1349,7 @@
       bell: playBell,
       ornament: playOrnamentChime,
       snow: playSnowCrunch,
+      walnut: playWalnutKnock,
       change: onStateChange,
       frame: onFrame,
       stopAll: stopAllLoops,

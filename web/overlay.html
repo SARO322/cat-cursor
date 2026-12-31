@@ -24,6 +24,7 @@
       const YarnBall = window.YarnBall;
       const OrnamentBall = window.OrnamentBall;
       const SnowballToy = window.SnowballToy;
+      const WalnutToy = window.WalnutToy;
       const HolidayEffects = window.HolidayEffects;
       const CatAudio = window.CatAudio;
 
@@ -42,6 +43,7 @@
       let hideCursor = false;
       let showClickRipples = true;
       let yarnVisible = false;
+      let walnutVisible = false;
       let ornamentVisible = false;
       let snowballVisible = false;
       let snowballGrow = false;
@@ -116,20 +118,23 @@
       controller.setBounds(width, height);
 
       const yarn = YarnBall.create();
+      const walnut = WalnutToy.create();
       const ornament = OrnamentBall.create();
       const snowball = SnowballToy.create();
-      const allToys = [yarn, ornament, snowball];
+      const allToys = [yarn, walnut, ornament, snowball];
       const isToyVisible = (t) =>
-        t === yarn ? yarnVisible : t === ornament ? ornamentVisible : snowballVisible;
+        t === yarn ? yarnVisible : t === walnut ? (petType === 'macaw' && walnutVisible) : t === ornament ? ornamentVisible : snowballVisible;
 
       const updateToyBounds = (reset) => {
         yarn.bounds(0, width, 32, height - 24, userScale * 1.15, reset);
+        walnut.bounds(0, width, 32, height - 24, userScale * 1.15, reset);
         ornament.bounds(0, width, 32, height - 24, userScale * 1.15, reset);
         snowball.bounds(0, width, 32, height - 24, userScale * 1.15, reset);
       };
       updateToyBounds(true);
 
       const audio = CatAudio.create({ volume: 60, muted: false, holidaySounds: false });
+      walnut.onBounce((inten) => audio.walnut(inten, 'bounce'));
 
       controller.on('state', (e) => {
         currentState = e.state;
@@ -182,7 +187,9 @@
           b.vz *= 0.2;
           toy.push((lx / lNorm) * impulse, (lz / lNorm) * impulse, 210, side === 'both');
 
-          if (holidaySounds) {
+          if (toy === walnut) {
+            audio.walnut(side === 'both' ? 1.2 : 0.95, 'peck');
+          } else if (holidaySounds) {
             if (toy === ornament) audio.ornament(side === 'both' ? 1.2 : 0.95);
             else if (toy === snowball) audio.snow(side === 'both' ? 1.25 : 0.95);
           }
@@ -221,7 +228,10 @@
           b.z += nz * (minDist - dist);
           if (relV > 0) {
             toy.push(nx * relV * 1.12, nz * relV * 1.12, relV > 500 ? 90 : 0, false);
-            if (holidaySounds && relV > 65) {
+            if (toy === walnut && relV > 55) {
+              const inten = Math.max(0.45, Math.min(1.15, relV / 420));
+              audio.walnut(inten, 'peck');
+            } else if (holidaySounds && relV > 65) {
               const inten = Math.max(0.55, Math.min(1.2, relV / 420));
               if (toy === ornament) audio.ornament(inten);
               else if (toy === snowball) audio.snow(inten);
@@ -277,7 +287,7 @@
         holidayFx.step(dt);
 
         // Step active toys
-        const anyToyVisible = yarnVisible || ornamentVisible || snowballVisible;
+        const anyToyVisible = yarnVisible || (petType === 'macaw' && walnutVisible) || ornamentVisible || snowballVisible;
         if (anyToyVisible) {
           if (draggedToy && isToyVisible(draggedToy)) {
             const b = draggedToy.b;
@@ -443,7 +453,8 @@
                 toyDragTime = 0;
                 controller.pointerMove(x, y, now);
                 controller.grab({ height: (toy.b.r * 1.45) / effectiveScale(), dy: toy.b.r * CE });
-                if (holidaySounds) {
+                if (toy === walnut) audio.walnut(0.85, 'peck');
+                else if (holidaySounds) {
                   if (toy === ornament) audio.ornament(0.85);
                   else if (toy === snowball) audio.snow(0.85);
                 }
@@ -529,6 +540,12 @@
                 petType = nextPet;
                 controller.setPetType(petType);
                 audio.setPetType(petType);
+                if (petType !== 'macaw' && draggedToy === walnut) {
+                  draggedToy = null;
+                  controller.drop();
+                } else if (petType === 'macaw' && walnutVisible) {
+                  walnut.bounds(0, width, 32, height - 24, userScale * 1.15, true);
+                }
               }
             }
             if (cfg.catOpacity !== undefined && Number.isFinite(+cfg.catOpacity)) {
@@ -543,6 +560,14 @@
             if (cfg.earHats !== undefined) accessories.earHats = !!cfg.earHats;
             if (cfg.reindeerAntlers !== undefined) accessories.reindeerAntlers = !!cfg.reindeerAntlers;
             if (cfg.festiveScarf !== undefined) accessories.festiveScarf = !!cfg.festiveScarf;
+            if (cfg.walnutVisible !== undefined) {
+              const next = !!cfg.walnutVisible;
+              if (next !== walnutVisible) {
+                walnutVisible = next;
+                if (walnutVisible && petType === 'macaw') walnut.bounds(0, width, 32, height - 24, userScale * 1.15, true);
+                else if (draggedToy === walnut) { draggedToy = null; controller.drop(); }
+              }
+            }
             if (cfg.ornamentVisible !== undefined) {
               const next = !!cfg.ornamentVisible;
               if (next !== ornamentVisible) {
