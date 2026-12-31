@@ -96,6 +96,8 @@
     let variantIdx = 0;
     let sleepStartedAt = -1e9;
     let wakeCheckTimer = null;
+    let lastClockAudioTime = -1;
+    let lastClockWallMs = 0;
     const lastPlayed = {};
     const activeLoops = {};
 
@@ -133,6 +135,19 @@
       masterGain = null;
       noiseBuf = null;
       whiteNoiseBuf = null;
+      lastClockAudioTime = -1;
+      lastClockWallMs = 0;
+    }
+
+    function primeSilentBuffer() {
+      if (!ctx || !masterGain) return;
+      try {
+        const silent = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+        const src = ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(masterGain);
+        src.start(0);
+      } catch (_) {}
     }
 
     function createFreshContext() {
@@ -156,6 +171,9 @@
           const p = ctx.resume();
           if (p && p.catch) p.catch(() => {});
         }
+        primeSilentBuffer();
+        lastClockAudioTime = ctx.currentTime;
+        lastClockWallMs = Date.now();
         return true;
       } catch (_) {
         ctx = null;
@@ -173,34 +191,49 @@
       if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
         const p = ctx.resume();
         if (p && p.catch) p.catch(() => {});
+      } else if (ctx.state === 'running') {
+        // Detect zombie CoreAudio clock (state says running, but currentTime never advances)
+        const nowWall = Date.now();
+        if (lastClockWallMs > 0 && nowWall - lastClockWallMs > 1800) {
+          if (ctx.currentTime <= lastClockAudioTime + 0.0005) {
+            teardownContext();
+            if (!createFreshContext()) return false;
+          } else {
+            lastClockAudioTime = ctx.currentTime;
+            lastClockWallMs = nowWall;
+          }
+        } else if (lastClockWallMs === 0) {
+          lastClockAudioTime = ctx.currentTime;
+          lastClockWallMs = nowWall;
+        }
       }
       syncMasterGain();
       return ctx.state === 'running';
     }
 
-    function recoverAfterWake() {
+    function recoverAfterWake(force = false) {
       if (wakeCheckTimer) {
         clearTimeout(wakeCheckTimer);
         wakeCheckTimer = null;
       }
       stopAllLoops();
       if (!enabled || muted) {
-        if (ctx && (ctx.state === 'closed' || ctx.state === 'interrupted')) {
+        if (force || (ctx && (ctx.state === 'closed' || ctx.state === 'interrupted'))) {
           teardownContext();
         }
         return;
       }
-      if (!ctx || ctx.state === 'closed' || ctx.state === 'interrupted') {
+      if (force || !ctx || ctx.state === 'closed' || ctx.state === 'interrupted') {
         teardownContext();
         createFreshContext();
         syncMasterGain();
-        return;
+      } else {
+        try {
+          const p = ctx.resume();
+          if (p && p.catch) p.catch(() => {});
+        } catch (_) {}
       }
-      const beforeTime = ctx.currentTime;
-      try {
-        const p = ctx.resume();
-        if (p && p.catch) p.catch(() => {});
-      } catch (_) {}
+      const beforeTime = ctx ? ctx.currentTime : 0;
       wakeCheckTimer = setTimeout(() => {
         wakeCheckTimer = null;
         if (!enabled || muted) return;
@@ -210,7 +243,7 @@
           createFreshContext();
         }
         syncMasterGain();
-      }, 250);
+      }, 350);
     }
 
     function throttle(group, minGap) {

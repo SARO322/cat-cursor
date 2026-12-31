@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let updater = UpdateService()
     private var periodicUpdateTimer: Timer?
     private var waitCursorTimer: Timer?
+    private var wakeRecoveryWorkItem: DispatchWorkItem?
     private var lastSystemLoading: Bool = false
 
     // Persisted preferences
@@ -62,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loadPreferences()
 
         overlay = OverlayWindowController()
+        overlay.onOverlayReloaded = { [weak self] in
+            self?.applySettingsToOverlay()
+        }
         overlay.show()
         applySettingsToOverlay()
 
@@ -99,11 +103,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.updater.checkForUpdates(manual: false, skippedVersion: self.skippedVersion)
         }
 
-        // Recover Web Audio context after macOS wakes from sleep
-        NSWorkspace.shared.notificationCenter.addObserver(
+        // Recover Web Audio & WebKit CoreAudio stream after macOS wakes from sleep or unlocks
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.addObserver(
             self,
-            selector: #selector(handleSystemWake),
+            selector: #selector(handleDeepSystemWake),
             name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+        wsCenter.addObserver(
+            self,
+            selector: #selector(handleLightWake),
+            name: NSWorkspace.screensDidWakeNotification,
+            object: nil
+        )
+        wsCenter.addObserver(
+            self,
+            selector: #selector(handleLightWake),
+            name: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleLightWake),
+            name: Notification.Name("com.apple.screenIsUnlocked"),
             object: nil
         )
 
@@ -114,16 +137,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        wakeRecoveryWorkItem?.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         waitCursorTimer?.invalidate()
         periodicUpdateTimer?.invalidate()
         cursorHider.setHidden(false)
         inputMonitor.stop()
     }
 
-    @objc private func handleSystemWake() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            self?.overlay.recoverAudio()
+    @objc private func handleDeepSystemWake() {
+        wakeRecoveryWorkItem?.cancel()
+        // Immediate audio context reset, followed by a fresh WKWebView once CoreAudio settles
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.overlay.recoverAudio(force: true)
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.overlay.rebuildWebViewForWakeRecovery()
+            let mouseLoc = NSEvent.mouseLocation
+            self.overlay.sendMove(globalPoint: mouseLoc)
+        }
+        wakeRecoveryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
+    }
+
+    @objc private func handleLightWake() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.overlay.recoverAudio(force: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            self?.overlay.recoverAudio(force: true)
         }
     }
 

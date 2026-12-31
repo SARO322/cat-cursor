@@ -424,8 +424,8 @@
           systemLoading = !!active;
           controller.setLoading(systemLoading || loadingRemaining > 0);
         },
-        recoverAudio() {
-          audio.recoverAfterWake();
+        recoverAudio(force) {
+          audio.recoverAfterWake(!!force);
         },
         meow() {
           audio.unlock();

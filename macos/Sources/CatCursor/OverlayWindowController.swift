@@ -4,10 +4,12 @@ import WebKit
 /// Transparent, borderless, click-through overlay panel that hosts the shared Cat Cursor 2D Sticker IK WebView.
 final class OverlayWindowController: NSObject, WKNavigationDelegate {
     private let panel: NSPanel
-    private let webView: WKWebView
+    private var webView: WKWebView
     private var isLoaded = false
     private var pendingScripts: [String] = []
     private var activeScreen: NSScreen
+
+    var onOverlayReloaded: (() -> Void)?
 
     override init() {
         let initialScreen = NSScreen.main ?? NSScreen.screens.first!
@@ -33,13 +35,7 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
 
-        let config = WKWebViewConfiguration()
-        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-        config.mediaTypesRequiringUserActionForPlayback = []
-
-        let webView = WKWebView(frame: NSRect(origin: .zero, size: initialScreen.frame.size), configuration: config)
-        webView.autoresizingMask = [.width, .height]
-        webView.setValue(false, forKey: "drawsBackground")
+        let webView = Self.makeWebView(size: initialScreen.frame.size)
 
         self.panel = panel
         self.webView = webView
@@ -49,6 +45,32 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
         webView.navigationDelegate = self
         panel.contentView = webView
         loadOverlayHTML()
+    }
+
+    private static func makeWebView(size: NSSize) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        let webView = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: config)
+        webView.autoresizingMask = [.width, .height]
+        webView.setValue(false, forKey: "drawsBackground")
+        return webView
+    }
+
+    /// Rebuilds the WKWebView with a fresh WebContent/CoreAudio stream after deep macOS sleep.
+    func rebuildWebViewForWakeRecovery() {
+        isLoaded = false
+        pendingScripts.removeAll()
+        webView.navigationDelegate = nil
+        webView.stopLoading()
+
+        let fresh = Self.makeWebView(size: panel.frame.size)
+        fresh.navigationDelegate = self
+        self.webView = fresh
+        panel.contentView = fresh
+        loadOverlayHTML()
+        onOverlayReloaded?()
     }
 
     func show() {
@@ -173,8 +195,8 @@ final class OverlayWindowController: NSObject, WKNavigationDelegate {
         runJS("window.CatBridge && window.CatBridge.setSystemLoading(\(loading ? "true" : "false"));")
     }
 
-    func recoverAudio() {
-        runJS("window.CatBridge && window.CatBridge.recoverAudio();")
+    func recoverAudio(force: Bool = true) {
+        runJS("window.CatBridge && window.CatBridge.recoverAudio(\(force ? "true" : "false"));")
     }
 
     func triggerMeow() {
