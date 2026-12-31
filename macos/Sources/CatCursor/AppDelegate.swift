@@ -78,6 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             InputMonitor.requestAccessibilityPrompt()
         }
 
+        // Keep macOS LaunchAgent synced with current .app path (and migrate from legacy SMAppService)
+        repairLaunchAtLoginIfNeeded()
+
         // First-run Launch at Login prompt
         if !startupPromptShown && !isLaunchAtLoginEnabled() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
@@ -881,7 +884,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlay.triggerMeow()
     }
 
+    private static let launchAgentLabel = "com.catcursor.app"
+
+    private var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(Self.launchAgentLabel).plist")
+    }
+
+    private func repairLaunchAtLoginIfNeeded() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: launchAgentURL.path) {
+            writeLaunchAgentPlist()
+            unregisterLegacySMAppService()
+            return
+        }
+        if #available(macOS 13.0, *), SMAppService.mainApp.status == .enabled {
+            // Migrate legacy SMAppService registration to reliable LaunchAgent
+            writeLaunchAgentPlist()
+            unregisterLegacySMAppService()
+        }
+    }
+
+    private func unregisterLegacySMAppService() {
+        if #available(macOS 13.0, *) {
+            if SMAppService.mainApp.status == .enabled {
+                try? SMAppService.mainApp.unregister()
+            }
+        }
+    }
+
+    private func writeLaunchAgentPlist() {
+        guard let execPath = Bundle.main.executablePath, !execPath.isEmpty else { return }
+        let fm = FileManager.default
+        let dir = launchAgentURL.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "Label": Self.launchAgentLabel,
+                "ProgramArguments": [execPath],
+                "RunAtLoad": true,
+                "KeepAlive": false,
+                "ProcessType": "Interactive"
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: launchAgentURL, options: .atomic)
+        } catch {
+            NSLog("CatCursor: LaunchAgent write failed: \(error)")
+        }
+    }
+
     private func isLaunchAtLoginEnabled() -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: launchAgentURL.path) {
+            if let data = try? Data(contentsOf: launchAgentURL),
+               let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+               let args = dict["ProgramArguments"] as? [String],
+               let path = args.first {
+                return fm.fileExists(atPath: path)
+            }
+            return true
+        }
         if #available(macOS 13.0, *) {
             return SMAppService.mainApp.status == .enabled
         }
@@ -889,16 +951,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func setLaunchAtLogin(_ enable: Bool) {
-        if #available(macOS 13.0, *) {
-            do {
-                if enable {
-                    try SMAppService.mainApp.register()
-                } else {
-                    try SMAppService.mainApp.unregister()
-                }
-            } catch {
-                NSLog("CatCursor: Launch at login update failed: \(error)")
-            }
+        let fm = FileManager.default
+        if enable {
+            writeLaunchAgentPlist()
+            unregisterLegacySMAppService()
+        } else {
+            try? fm.removeItem(at: launchAgentURL)
+            unregisterLegacySMAppService()
         }
     }
 

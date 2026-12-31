@@ -27,6 +27,7 @@ internal static class Program
 internal sealed class CatCursorAppContext : ApplicationContext
 {
     private const string StartupRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupApprovedRegKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string StartupValueName = "CatCursor";
     private const uint CURSOR_SHOWING = 0x00000001;
     private static readonly IntPtr IDC_WAIT = new(32514);
@@ -187,6 +188,9 @@ internal sealed class CatCursorAppContext : ApplicationContext
         {
             _cursorHider.SetHidden(true);
         }
+
+        // Keep Windows autostart registration healthy if the .exe was moved or downloaded with MOTW
+        RepairStartupRegistrationIfNeeded();
 
         // First-run prompt to launch at startup
         if (!_startupPromptShown && !IsLaunchAtStartupEnabled())
@@ -899,10 +903,89 @@ internal sealed class CatCursorAppContext : ApplicationContext
         PushSettingsState();
     }
 
+    private static string ExtractExePathFromStartupValue(string raw)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.StartsWith('"'))
+        {
+            int endQuote = trimmed.IndexOf('"', 1);
+            if (endQuote > 1) return trimmed[1..endQuote];
+        }
+        int space = trimmed.IndexOf(' ');
+        return space > 0 ? trimmed[..space] : trimmed;
+    }
+
+    private static bool IsStartupDisabledByWindows()
+    {
+        try
+        {
+            using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedRegKey, false);
+            if (approved?.GetValue(StartupValueName) is byte[] data && data.Length > 0)
+            {
+                // 0x03 / 0x07 indicate Disabled in Task Manager StartupApproved
+                return data[0] == 0x03 || data[0] == 0x07;
+            }
+        }
+        catch
+        {
+        }
+        return false;
+    }
+
+    private static void ClearZoneIdentifier(string? exePath)
+    {
+        if (string.IsNullOrEmpty(exePath)) return;
+        try
+        {
+            DeleteFileW(exePath + ":Zone.Identifier");
+        }
+        catch
+        {
+        }
+    }
+
+    private static void RepairStartupRegistrationIfNeeded()
+    {
+        try
+        {
+            string? currentExe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(currentExe) || !File.Exists(currentExe)) return;
+
+            ClearZoneIdentifier(currentExe);
+
+            using var key = Registry.CurrentUser.OpenSubKey(StartupRegKey, true);
+            if (key?.GetValue(StartupValueName) is not string raw || string.IsNullOrWhiteSpace(raw)) return;
+            if (IsStartupDisabledByWindows()) return;
+
+            string registeredPath = ExtractExePathFromStartupValue(raw);
+            if (!string.Equals(registeredPath, currentExe, StringComparison.OrdinalIgnoreCase))
+            {
+                key.SetValue(StartupValueName, $"\"{currentExe}\"");
+            }
+        }
+        catch
+        {
+        }
+    }
+
     private static bool IsLaunchAtStartupEnabled()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(StartupRegKey, false);
-        return key?.GetValue(StartupValueName) is string s && !string.IsNullOrEmpty(s);
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StartupRegKey, false);
+            if (key?.GetValue(StartupValueName) is not string raw || string.IsNullOrWhiteSpace(raw))
+                return false;
+
+            if (IsStartupDisabledByWindows())
+                return false;
+
+            string exePath = ExtractExePathFromStartupValue(raw);
+            return !string.IsNullOrEmpty(exePath) && File.Exists(exePath);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void SetLaunchAtStartup(bool enable)
@@ -921,7 +1004,18 @@ internal sealed class CatCursorAppContext : ApplicationContext
                 string? exePath = Environment.ProcessPath;
                 if (!string.IsNullOrEmpty(exePath))
                 {
+                    ClearZoneIdentifier(exePath);
                     key.SetValue(StartupValueName, $"\"{exePath}\"");
+
+                    // Clear any Task Manager StartupApproved disabled flag
+                    try
+                    {
+                        using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedRegKey, true);
+                        approved?.DeleteValue(StartupValueName, false);
+                    }
+                    catch
+                    {
+                    }
                 }
             }
         }
@@ -929,6 +1023,9 @@ internal sealed class CatCursorAppContext : ApplicationContext
         {
         }
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool DeleteFileW(string lpFileName);
 
     private void ToggleLaunchAtStartup()
     {

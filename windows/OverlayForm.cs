@@ -145,46 +145,75 @@ public sealed class OverlayForm : Form
 
     private async void OnFormLoad(object? sender, EventArgs e)
     {
-        try
+        Exception? lastError = null;
+        for (int attempt = 1; attempt <= 3; attempt++)
         {
-            EnsureWebAssetsExtracted();
-
-            var env = await GetSharedWebViewEnvironmentAsync();
-            await _webView.EnsureCoreWebView2Async(env);
-
-            var core = _webView.CoreWebView2;
-            core.Settings.AreDefaultContextMenusEnabled = false;
-            core.Settings.AreDevToolsEnabled = false;
-            core.Settings.IsZoomControlEnabled = false;
-            core.Settings.IsStatusBarEnabled = false;
-
-            core.SetVirtualHostNameToFolderMapping(
-                "catcursor.local",
-                WebDir,
-                CoreWebView2HostResourceAccessKind.Allow);
-
-            core.NavigationCompleted += (_, _) =>
+            try
             {
-                ApplyDwmAndClickThrough();
-                _isLoaded = true;
-                var scripts = _pendingScripts.ToArray();
-                _pendingScripts.Clear();
-                foreach (var js in scripts)
-                {
-                    _ = _webView.ExecuteScriptAsync(js);
-                }
-            };
+                EnsureWebAssetsExtracted();
 
-            ApplyDwmAndClickThrough();
-            core.Navigate("https://catcursor.local/overlay.html");
+                var env = await GetSharedWebViewEnvironmentAsync();
+                await _webView.EnsureCoreWebView2Async(env);
+
+                var core = _webView.CoreWebView2;
+                core.Settings.AreDefaultContextMenusEnabled = false;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsZoomControlEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+
+                core.SetVirtualHostNameToFolderMapping(
+                    "catcursor.local",
+                    WebDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+
+                core.NavigationCompleted += (_, _) =>
+                {
+                    ApplyDwmAndClickThrough();
+                    _isLoaded = true;
+                    var scripts = _pendingScripts.ToArray();
+                    _pendingScripts.Clear();
+                    foreach (var js in scripts)
+                    {
+                        _ = _webView.ExecuteScriptAsync(js);
+                    }
+                };
+
+                ApplyDwmAndClickThrough();
+                core.Navigate("https://catcursor.local/overlay.html");
+                return;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                LogStartupError($"Overlay init attempt {attempt}/3 failed: {ex.Message}");
+                if (attempt < 3)
+                {
+                    _sharedEnvTask = null;
+                    await Task.Delay(1500);
+                }
+            }
         }
-        catch (Exception ex)
+
+        if (lastError != null)
         {
             MessageBox.Show(
-                $"Failed to initialize WebView2 overlay:\n{ex.Message}\n\nMake sure Microsoft Edge WebView2 Runtime is installed.",
+                $"Failed to initialize WebView2 overlay:\n{lastError.Message}\n\nMake sure Microsoft Edge WebView2 Runtime is installed.",
                 "CatCursor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+        }
+    }
+
+    private static void LogStartupError(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppDataDir);
+            string logPath = Path.Combine(AppDataDir, "startup.log");
+            File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+        }
+        catch
+        {
         }
     }
 
