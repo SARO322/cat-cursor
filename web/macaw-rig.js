@@ -971,16 +971,34 @@
           ctx.stroke();
         } else {
           const er = 2.65;
+          const pinRaw = max(
+            eyes.pin || 0,
+            (pose.fx && pose.fx.meow) || 0,
+            pose.mouth && pose.mouth.open > 0.35 ? (pose.mouth.open - 0.35) * 1.15 : 0
+          );
+          const pin = clamp(pinRaw, 0, 1);
           const lookOx = clamp((eyes.lookX || 0) * 0.9, -0.9, 0.9) * foreshorten;
           const lookOy = clamp((eyes.lookY || 0) * 0.9, -0.85, 0.85);
+          const openY = max(0.18, open);
+
+          if (pin > 0.08) {
+            // Subtle warm-amber iris ring revealed during parrot eye pinning
+            ctx.beginPath();
+            ctx.ellipse(lookOx, lookOy, er * foreshorten, er * openY, 0, 0, TAU);
+            ctx.fillStyle = '#524432';
+            ctx.fill();
+          }
+
+          const pr = mix(er, 1.48, pin);
           ctx.beginPath();
-          ctx.ellipse(lookOx, lookOy, er * foreshorten, er * max(0.18, open), 0, 0, TAU);
+          ctx.ellipse(lookOx, lookOy, pr * foreshorten, pr * openY, 0, 0, TAU);
           ctx.fillStyle = COLORS.eye;
           ctx.fill();
 
           if (open > 0.45) {
+            const hlR = mix(0.92, 0.64, pin) * clamp(foreshorten, 0.65, 1);
             ctx.beginPath();
-            ctx.arc(lookOx - 0.72 * foreshorten, lookOy - 0.88, 0.92 * clamp(foreshorten, 0.65, 1), 0, TAU);
+            ctx.arc(lookOx - 0.62 * foreshorten, lookOy - 0.72, hlR, 0, TAU);
             ctx.fillStyle = '#FFFFFF';
             ctx.fill();
           }

@@ -1130,7 +1130,12 @@
       let targetHeadYaw = 0, targetEyeX = 0, targetEyeY = 0;
       if (isFree && lookDist > 0.5 * followDist) {
         const relAng = wrap(atan2(lx, lz) - yaw);
-        targetHeadYaw = clamp(relAng, -0.85, 0.85) * (abs(relAng) > 2.6 ? 0.3 : 1);
+        const maxYaw = petType === 'macaw' ? 1.05 : 0.85;
+        targetHeadYaw = clamp(relAng, -maxYaw, maxYaw) * (abs(relAng) > 2.6 ? 0.3 : 1);
+        // Parrots inspect nearby objects sideways with one eye
+        if (petType === 'macaw' && smoothedSpeed < 22 && abs(relAng) < 0.42 && lookDist < followDist * 2.6) {
+          targetHeadYaw += (relAng >= 0 ? 0.28 : -0.28);
+        }
         targetEyeX = clamp(relAng * 1.4, -1, 1);
         targetEyeY = -clamp((followDist - lookDist) / followDist, 0, 0.6) + 0.35 * (activeSwat ? 1 : 0) * -1;
       }
@@ -1140,7 +1145,8 @@
       headLook.ey += (targetEyeY - headLook.ey) * kLook;
 
       pose.head.yaw += headLook.yaw * w;
-      pose.head.roll -= headLook.yaw * 0.12 * w;
+      const rollFactor = petType === 'macaw' ? 0.30 : 0.12;
+      pose.head.roll -= headLook.yaw * rollFactor * w;
       pose.eyes.lookX = clamp(pose.eyes.lookX + headLook.ex * w, -1, 1);
       pose.eyes.lookY = clamp(pose.eyes.lookY + headLook.ey * w, -1, 1);
     }
@@ -1928,8 +1934,15 @@
         if (meowOverlay.t >= 1 || curName === 'spinFall') {
           meowOverlay = null;
         } else {
-          getClips().scream(pose, getClips().meowAt(meowOverlay.t), meowOverlay.loud, reducedMotion ? 0 : meowOverlay.clock);
+          const env = getClips().meowAt(meowOverlay.t);
+          getClips().scream(pose, env, meowOverlay.loud, reducedMotion ? 0 : meowOverlay.clock);
+          if (petType === 'macaw') {
+            // Expressive parrot eye-pinning pulse during vocalization
+            pose.eyes.pin = clamp(env * (0.65 + 0.35 * sin(meowOverlay.clock * 26)), 0, 1);
+          }
         }
+      } else if (petType === 'macaw' && curName === 'display') {
+        pose.eyes.pin = 0.55 + 0.3 * sin(clipState.t * TAU * 2);
       }
 
       const activeReachLegs = activeSwat ? PAW_LEGS[activeSwat.side] : grabState && grabState.g > 0.02 ? PAW_LEGS.both : [];

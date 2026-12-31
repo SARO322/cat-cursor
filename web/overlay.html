@@ -69,7 +69,31 @@
       let currentState = 'idle';
       let lastSnapshot = null;
       let bellAccum = 0;
+      let isReducedMotion = false;
       const ripples = [];
+      const macawFeathers = [];
+      function spawnMacawFeathers(x, y, sc, count = 2) {
+        if (petType !== 'macaw' || isReducedMotion) return;
+        for (let i = 0; i < count; i++) {
+          if (macawFeathers.length > 10) macawFeathers.shift();
+          const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 2.0;
+          const spd = (32 + Math.random() * 44) * sc;
+          macawFeathers.push({
+            x: x + (Math.random() - 0.5) * 22 * sc,
+            y: y - (14 + Math.random() * 18) * sc,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 12 * sc,
+            rot: (Math.random() - 0.5) * 1.4,
+            vrot: (Math.random() - 0.5) * 2.2,
+            swayPhase: Math.random() * TAU,
+            swayFreq: 2.8 + Math.random() * 1.6,
+            size: (6.5 + Math.random() * 3.0) * sc,
+            life: 0,
+            maxLife: 1.7 + Math.random() * 0.7,
+            bright: Math.random() < 0.45,
+          });
+        }
+      }
 
       function setupCanvas() {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -110,6 +134,9 @@
       controller.on('state', (e) => {
         currentState = e.state;
         audio.change(e.state, e.prev);
+        if (petType === 'macaw' && lastSnapshot && (e.state === 'roll' || e.state === 'spinFall' || e.state === 'wake' || e.state === 'display')) {
+          spawnMacawFeathers(lastSnapshot.x, lastSnapshot.y, lastSnapshot.scale, e.state === 'spinFall' ? 2 : 1);
+        }
         if (accessories.festiveScarf && holidaySounds && (e.state === 'run' || e.state === 'roll' || e.state === 'spinFall')) {
           audio.bell(e.state === 'roll' ? 1.05 : 0.88);
           bellAccum = 0;
@@ -125,6 +152,9 @@
       controller.on('hit', ({ side, x, y }) => {
         audio.paw(side);
         const sc = effectiveScale();
+        if (petType === 'macaw' && side === 'both' && lastSnapshot) {
+          spawnMacawFeathers(lastSnapshot.x, lastSnapshot.y, lastSnapshot.scale, 2);
+        }
         if (showClickRipples) {
           ripples.push({ x, y, t: 0, s: side === 'both' ? sc * 1.4 : sc, snow: snowEffects });
           if (snowEffects) {
@@ -341,6 +371,57 @@
 
         for (const toy of toysInFront) toy.draw(ctx);
         holidayFx.draw(ctx);
+
+        // Drifting cobalt macaw feathers (sticker-outlined)
+        for (let i = macawFeathers.length - 1; i >= 0; i--) {
+          const f = macawFeathers[i];
+          f.life += dt;
+          if (f.life >= f.maxLife) {
+            macawFeathers.splice(i, 1);
+            continue;
+          }
+          const u = f.life / f.maxLife;
+          f.vx *= Math.exp(-dt * 2.2);
+          f.vy = f.vy * Math.exp(-dt * 2.4) + 26 * dt;
+          const sway = Math.sin(f.life * f.swayFreq + f.swayPhase) * 24;
+          f.x += (f.vx + sway) * dt;
+          f.y += f.vy * dt;
+          f.rot += f.vrot * dt * 0.45 + Math.cos(f.life * f.swayFreq + f.swayPhase) * 0.65 * dt;
+
+          const alpha = u > 0.72 ? (1 - u) / 0.28 : Math.min(1, u / 0.12);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.translate(f.x, f.y);
+          ctx.rotate(f.rot);
+          const s = f.size;
+
+          const traceFeather = () => {
+            ctx.beginPath();
+            ctx.moveTo(-s, 0);
+            ctx.quadraticCurveTo(-s * 0.15, -s * 0.56, s, 0);
+            ctx.quadraticCurveTo(-s * 0.15, s * 0.52, -s, 0);
+            ctx.closePath();
+          };
+          traceFeather();
+          ctx.lineWidth = Math.max(1.8, s * 0.28);
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = '#F6F6F3';
+          ctx.stroke();
+
+          traceFeather();
+          ctx.fillStyle = f.bright ? '#2E68E6' : '#1B49B8';
+          ctx.fill();
+
+          // Central quill highlight
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.85, 0);
+          ctx.lineTo(s * 0.72, 0);
+          ctx.lineWidth = Math.max(0.8, s * 0.12);
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = '#4E86FF';
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       requestAnimationFrame(loop);
@@ -494,6 +575,10 @@
               holidaySounds = !!cfg.holidaySounds;
               audio.setHolidaySounds(holidaySounds);
               if (holidaySounds) audio.unlock();
+            }
+            if (cfg.reducedMotion !== undefined) {
+              isReducedMotion = !!cfg.reducedMotion;
+              if (isReducedMotion) macawFeathers.length = 0;
             }
             controller.setConfig(cfg);
           }
