@@ -254,56 +254,11 @@
       return true;
     }
 
-    // --- 1. Vocal Formant Meow (Cat) / Chirp-Squawk (Hyacinth Macaw) ---
-    function playMacawCall(loud = 1, sleepy = false) {
-      const isSleepy = !!sleepy;
-      const isLoud = !isSleepy && loud > 0.5;
-      if (!throttle('meow', isLoud ? 0.36 : 0.22)) return;
+    // --- 1. Vocal Formant Meow (Cat) / Multi-Mode Call (Hyacinth Macaw) ---
+    let lastMacawStyle = -1;
+    let macawRealIdx = 0;
 
-      const now = ctx.currentTime;
-      if (isSleepy) {
-        // Gentle low sleepy parrot coo
-        const osc = ctx.createOscillator();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(620, now);
-        osc.frequency.exponentialRampToValueAtTime(510, now + 0.14);
-        osc.frequency.exponentialRampToValueAtTime(430, now + 0.28);
-        const lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = 1400;
-        const env = ctx.createGain();
-        env.gain.setValueAtTime(0.0001, now);
-        env.gain.exponentialRampToValueAtTime(0.11, now + 0.05);
-        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
-        osc.connect(lp); lp.connect(env); env.connect(masterGain);
-        osc.start(now); osc.stop(now + 0.32);
-        return;
-      }
-
-      if (!isLoud) {
-        // Soft melodic double-chirp "chirp-chirp"
-        for (const [delay, fStart, fPeak, fEnd] of [[0, 1280, 1920, 1540], [0.11, 1420, 2150, 1680]]) {
-          const t0 = now + delay;
-          const osc = ctx.createOscillator();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(fStart, t0);
-          osc.frequency.exponentialRampToValueAtTime(fPeak, t0 + 0.045);
-          osc.frequency.exponentialRampToValueAtTime(fEnd, t0 + 0.095);
-          const bp = ctx.createBiquadFilter();
-          bp.type = 'bandpass';
-          bp.frequency.value = 1750;
-          bp.Q.value = 2.2;
-          const env = ctx.createGain();
-          env.gain.setValueAtTime(0.0001, t0);
-          env.gain.exponentialRampToValueAtTime(0.18, t0 + 0.015);
-          env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.105);
-          osc.connect(bp); bp.connect(env); env.connect(masterGain);
-          osc.start(t0); osc.stop(t0 + 0.12);
-        }
-        return;
-      }
-
-      // Expressive friendly macaw squawk / chirp (4 pitch contours, warm bandpass so never harsh)
+    function playMacawLegacyCall(now, loud) {
       const calls = [
         { dur: 0.30, f: [920, 1520, 1280, 860], fm: 38, fmDepth: 115 },
         { dur: 0.25, f: [1080, 1780, 1640, 1180], fm: 32, fmDepth: 90 },
@@ -324,7 +279,6 @@
       saw.frequency.exponentialRampToValueAtTime(preset.f[2] * vary, t2);
       saw.frequency.exponentialRampToValueAtTime(preset.f[3] * vary, t3);
 
-      // Characteristic macaw vocal rasp via gentle FM
       const fmOsc = ctx.createOscillator();
       fmOsc.type = 'sine';
       fmOsc.frequency.value = preset.fm;
@@ -358,6 +312,215 @@
 
       saw.start(now); fmOsc.start(now);
       saw.stop(t3 + 0.05); fmOsc.stop(t3 + 0.05);
+    }
+
+    function playMacawRealisticCall(now, loud) {
+      const presets = [
+        { dur: 0.36, f0: [520, 780, 690, 440], f1: [980, 1680, 1340, 880], f2: [2050, 2920, 2380, 1780], rasp: 44, raspD: 95, noiseAmt: 0.24 },
+        { dur: 0.24, f0: [580, 890, 940, 660], f1: [1120, 1850, 1980, 1280], f2: [2200, 3100, 2850, 2100], rasp: 36, raspD: 70, noiseAmt: 0.18 },
+        { dur: 0.40, f0: [460, 720, 760, 410], f1: [900, 1560, 1420, 820], f2: [1880, 2680, 2240, 1650], rasp: 52, raspD: 115, noiseAmt: 0.28 },
+      ];
+      const p = presets[(macawRealIdx = (macawRealIdx + 1) % presets.length)];
+      const v = 0.96 + Math.random() * 0.08;
+      const t1 = now + p.dur * 0.2;
+      const t2 = now + p.dur * 0.6;
+      const t3 = now + p.dur;
+
+      const saw = ctx.createOscillator();
+      saw.type = 'sawtooth';
+      const tri = ctx.createOscillator();
+      tri.type = 'triangle';
+      for (const o of [saw, tri]) {
+        o.frequency.setValueAtTime(p.f0[0] * v, now);
+        o.frequency.exponentialRampToValueAtTime(p.f0[1] * v, t1);
+        o.frequency.exponentialRampToValueAtTime(p.f0[2] * v, t2);
+        o.frequency.exponentialRampToValueAtTime(p.f0[3] * v, t3);
+      }
+
+      const fm = ctx.createOscillator();
+      fm.type = 'sine';
+      fm.frequency.value = p.rasp;
+      const fmG = ctx.createGain();
+      fmG.gain.setValueAtTime(p.raspD * 1.2, now);
+      fmG.gain.exponentialRampToValueAtTime(p.raspD * 0.55, t3);
+      fm.connect(fmG);
+      fmG.connect(saw.frequency);
+      fmG.connect(tri.frequency);
+
+      const breath = ctx.createBufferSource();
+      breath.buffer = noiseBuf;
+      const breathG = ctx.createGain();
+      breathG.gain.setValueAtTime(p.noiseAmt, now);
+      breathG.gain.exponentialRampToValueAtTime(0.03, t3);
+
+      const mix = ctx.createGain();
+      const sg = ctx.createGain(); sg.gain.value = 0.55;
+      const tg = ctx.createGain(); tg.gain.value = 0.48;
+      saw.connect(sg); sg.connect(mix);
+      tri.connect(tg); tg.connect(mix);
+      breath.connect(breathG); breathG.connect(mix);
+
+      const f1 = ctx.createBiquadFilter();
+      f1.type = 'bandpass'; f1.Q.value = 3.2;
+      f1.frequency.setValueAtTime(p.f1[0] * v, now);
+      f1.frequency.exponentialRampToValueAtTime(p.f1[1] * v, t1);
+      f1.frequency.exponentialRampToValueAtTime(p.f1[2] * v, t2);
+      f1.frequency.exponentialRampToValueAtTime(p.f1[3] * v, t3);
+
+      const f2 = ctx.createBiquadFilter();
+      f2.type = 'bandpass'; f2.Q.value = 4.0;
+      f2.frequency.setValueAtTime(p.f2[0] * v, now);
+      f2.frequency.exponentialRampToValueAtTime(p.f2[1] * v, t1);
+      f2.frequency.exponentialRampToValueAtTime(p.f2[2] * v, t2);
+      f2.frequency.exponentialRampToValueAtTime(p.f2[3] * v, t3);
+      const f2G = ctx.createGain(); f2G.gain.value = 0.62;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 3300;
+
+      const amp = 0.36 * (0.7 + 0.3 * clamp(loud, 0, 1));
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.exponentialRampToValueAtTime(amp, now + 0.022);
+      env.gain.setValueAtTime(amp * 0.86, t2);
+      env.gain.exponentialRampToValueAtTime(0.0001, t3 + 0.035);
+
+      mix.connect(f1); mix.connect(f2);
+      f1.connect(lp); f2.connect(f2G); f2G.connect(lp);
+      lp.connect(env); env.connect(masterGain);
+
+      saw.start(now); tri.start(now); fm.start(now); breath.start(now, Math.random() * 0.6);
+      const end = t3 + 0.05;
+      saw.stop(end); tri.stop(end); fm.stop(end); breath.stop(end);
+    }
+
+    function playMacawWhistle(now, loud) {
+      const v = 0.97 + Math.random() * 0.06;
+      const amp = 0.22 * (0.7 + 0.3 * clamp(loud, 0, 1));
+      const notes = [
+        { del: 0, dur: 0.14, f: [1220, 2180, 2240] },
+        { del: 0.18, dur: 0.28, f: [1580, 2480, 1420] },
+      ];
+      for (const n of notes) {
+        const t0 = now + n.del;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.f[0] * v, t0);
+        osc.frequency.exponentialRampToValueAtTime(n.f[1] * v, t0 + n.dur * 0.48);
+        osc.frequency.exponentialRampToValueAtTime(n.f[2] * v, t0 + n.dur);
+
+        const air = ctx.createBufferSource();
+        air.buffer = whiteNoiseBuf;
+        const airF = ctx.createBiquadFilter();
+        airF.type = 'bandpass'; airF.frequency.value = 2600; airF.Q.value = 4.5;
+        const airG = ctx.createGain();
+        airG.gain.value = 0.032;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t0);
+        env.gain.exponentialRampToValueAtTime(amp, t0 + 0.02);
+        env.gain.setValueAtTime(amp * 0.9, t0 + n.dur * 0.72);
+        env.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur + 0.02);
+
+        osc.connect(env);
+        air.connect(airF); airF.connect(airG); airG.connect(env);
+        env.connect(masterGain);
+        osc.start(t0); air.start(t0, Math.random() * 0.5);
+        osc.stop(t0 + n.dur + 0.03); air.stop(t0 + n.dur + 0.03);
+      }
+    }
+
+    function playMacawCall(loud = 1, sleepy = false) {
+      const isSleepy = !!sleepy;
+      if (!throttle('meow', isSleepy ? 0.28 : 0.36)) return;
+
+      const now = ctx.currentTime;
+      if (isSleepy) {
+        // Gentle low sleepy parrot coo
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.exponentialRampToValueAtTime(510, now + 0.14);
+        osc.frequency.exponentialRampToValueAtTime(430, now + 0.28);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1400;
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.exponentialRampToValueAtTime(0.11, now + 0.05);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+        osc.connect(lp); lp.connect(env); env.connect(masterGain);
+        osc.start(now); osc.stop(now + 0.32);
+        return;
+      }
+
+      // Random roster across the 3 approved voices: Legacy v1.4, Realistic Macaw, Playful Whistle
+      let style = Math.floor(Math.random() * 3);
+      if (style === lastMacawStyle) style = (style + 1 + Math.floor(Math.random() * 2)) % 3;
+      lastMacawStyle = style;
+
+      if (style === 0) playMacawLegacyCall(now, loud);
+      else if (style === 1) playMacawRealisticCall(now, loud);
+      else playMacawWhistle(now, loud);
+    }
+
+    function playMacawDisplay() {
+      if (!ensureContext() || !throttle('macawDisplay', 0.6)) return;
+      const now = ctx.currentTime;
+      // Wide majestic wing spread whoosh
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.Q.value = 1.0;
+      bp.frequency.setValueAtTime(220, now);
+      bp.frequency.exponentialRampToValueAtTime(640, now + 0.18);
+      bp.frequency.exponentialRampToValueAtTime(260, now + 0.42);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.32, now + 0.09);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+      src.connect(bp); bp.connect(g); g.connect(masterGain);
+      src.start(now, Math.random() * 0.5); src.stop(now + 0.48);
+
+      // Short proud warm call
+      const t0 = now + 0.14;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(620, t0);
+      osc.frequency.exponentialRampToValueAtTime(980, t0 + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(760, t0 + 0.22);
+      const fm = ctx.createOscillator(); fm.frequency.value = 34;
+      const fmG = ctx.createGain(); fmG.gain.value = 55;
+      fm.connect(fmG); fmG.connect(osc.frequency);
+      const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 1550; f1.Q.value = 2.6;
+      const eg = ctx.createGain();
+      eg.gain.setValueAtTime(0.0001, t0);
+      eg.gain.exponentialRampToValueAtTime(0.22, t0 + 0.025);
+      eg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.25);
+      osc.connect(f1); f1.connect(eg); eg.connect(masterGain);
+      osc.start(t0); fm.start(t0);
+      osc.stop(t0 + 0.27); fm.stop(t0 + 0.27);
+    }
+
+    function playMacawRuffle() {
+      if (!ensureContext() || !throttle('macawRuffle', 0.4)) return;
+      const now = ctx.currentTime;
+      for (let i = 0; i < 5; i++) {
+        const t0 = now + i * 0.048;
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1150 + i * 160;
+        bp.Q.value = 1.5;
+        const g = ctx.createGain();
+        const peak = 0.22 * (1 - i * 0.14);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(peak, t0 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.065);
+        src.connect(bp); bp.connect(g); g.connect(masterGain);
+        src.start(t0, Math.random() * 0.8); src.stop(t0 + 0.075);
+      }
     }
 
     function playMeow(loud = 1, sleepy = false) {
@@ -494,18 +657,32 @@
             src.stop(t0 + 0.14);
           }
         } else {
-          // Crisp wooden beak tap
-          const vary = 0.94 + Math.random() * 0.12;
+          // Crisp dry wooden beak click (transient + resonant body)
+          const vary = 0.93 + Math.random() * 0.14;
+          const click = ctx.createBufferSource();
+          click.buffer = whiteNoiseBuf;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'bandpass';
+          hp.frequency.value = 2600 * vary;
+          hp.Q.value = 2.4;
+          const cg = ctx.createGain();
+          cg.gain.setValueAtTime(0.0001, now);
+          cg.gain.exponentialRampToValueAtTime(0.28, now + 0.002);
+          cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
+          click.connect(hp); hp.connect(cg); cg.connect(masterGain);
+          click.start(now, Math.random() * 0.5);
+          click.stop(now + 0.02);
+
           const tap = ctx.createOscillator();
           tap.type = 'triangle';
-          tap.frequency.setValueAtTime(780 * vary, now);
-          tap.frequency.exponentialRampToValueAtTime(240 * vary, now + 0.04);
+          tap.frequency.setValueAtTime(920 * vary, now);
+          tap.frequency.exponentialRampToValueAtTime(250 * vary, now + 0.036);
           const env = ctx.createGain();
           env.gain.setValueAtTime(0.0001, now);
-          env.gain.exponentialRampToValueAtTime(0.24, now + 0.004);
-          env.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+          env.gain.exponentialRampToValueAtTime(0.24, now + 0.003);
+          env.gain.exponentialRampToValueAtTime(0.0001, now + 0.042);
           tap.connect(env); env.connect(masterGain);
-          tap.start(now); tap.stop(now + 0.055);
+          tap.start(now); tap.stop(now + 0.05);
         }
         return;
       }
@@ -593,6 +770,55 @@
     function playFall() {
       if (!ensureContext() || !throttle('fall', 0.4)) return;
       const now = ctx.currentTime;
+      if (petType === 'macaw') {
+        // Startled short "krya!" + rapid wing flutters + soft feathered landing puff
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(760, now);
+        osc.frequency.exponentialRampToValueAtTime(1180, now + 0.07);
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.22);
+        const fm = ctx.createOscillator();
+        fm.frequency.value = 54;
+        const fmG = ctx.createGain();
+        fmG.gain.value = 110;
+        fm.connect(fmG); fmG.connect(osc.frequency);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = 1700; bp.Q.value = 2.4;
+        const eg = ctx.createGain();
+        eg.gain.setValueAtTime(0.0001, now);
+        eg.gain.exponentialRampToValueAtTime(0.26, now + 0.015);
+        eg.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        osc.connect(bp); bp.connect(eg); eg.connect(masterGain);
+        osc.start(now); fm.start(now);
+        osc.stop(now + 0.26); fm.stop(now + 0.26);
+
+        for (let i = 0; i < 4; i++) {
+          const t0 = now + 0.16 + i * 0.11;
+          const src = ctx.createBufferSource();
+          src.buffer = noiseBuf;
+          const f = ctx.createBiquadFilter();
+          f.type = 'bandpass'; f.frequency.value = 460 - i * 40; f.Q.value = 1.2;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.exponentialRampToValueAtTime(0.24, t0 + 0.018);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.095);
+          src.connect(f); f.connect(g); g.connect(masterGain);
+          src.start(t0, Math.random() * 0.6); src.stop(t0 + 0.11);
+        }
+
+        const tLand = now + 0.68;
+        const thud = ctx.createOscillator();
+        thud.type = 'sine';
+        thud.frequency.setValueAtTime(140, tLand);
+        thud.frequency.exponentialRampToValueAtTime(48, tLand + 0.12);
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0.0001, tLand);
+        tg.gain.exponentialRampToValueAtTime(0.22, tLand + 0.01);
+        tg.gain.exponentialRampToValueAtTime(0.0001, tLand + 0.14);
+        thud.connect(tg); tg.connect(masterGain);
+        thud.start(tLand); thud.stop(tLand + 0.16);
+        return;
+      }
       // Dizzy warble whistle during spin, followed by soft flop at ~2.05s (0.57 * 3.6s)
       const osc = ctx.createOscillator();
       const lfo = ctx.createOscillator();
@@ -889,6 +1115,35 @@
           src.start(now); flapLfo.start(now);
           nodes.push(src, flapLfo);
         } else if (name === 'roll') {
+          if (petType === 'macaw') {
+            // Aerial barrel-roll wind whoosh loop
+            const src = ctx.createBufferSource();
+            src.buffer = noiseBuf;
+            src.loop = true;
+            const bp = ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.value = 640;
+            bp.Q.value = 2.0;
+
+            const freqLfo = ctx.createOscillator();
+            freqLfo.type = 'sine';
+            freqLfo.frequency.value = 2.2;
+            const freqDepth = ctx.createGain();
+            freqDepth.gain.value = 280;
+            freqLfo.connect(freqDepth);
+            freqDepth.connect(bp.frequency);
+
+            const modGain = ctx.createGain();
+            modGain.gain.value = 0.16;
+
+            src.connect(bp);
+            bp.connect(modGain);
+            modGain.connect(outGain);
+
+            outGain.gain.linearRampToValueAtTime(0.85, now + 0.08);
+            src.start(now); freqLfo.start(now);
+            nodes.push(src, freqLfo);
+          } else {
           // Soft rhythmic tumbling fur brush
           const src = ctx.createBufferSource();
           src.buffer = noiseBuf;
@@ -915,6 +1170,7 @@
           outGain.gain.linearRampToValueAtTime(0.85, now + 0.08);
           src.start(now); spinLfo.start(now);
           nodes.push(src, spinLfo);
+          }
         } else if (name === 'sleep') {
           // Quiet cozy snooze breath
           const src = ctx.createBufferSource();
@@ -1003,6 +1259,8 @@
       else if (prevState === 'stretch' && nextState !== 'spinFall') playDrop();
 
       if (nextState === 'spinFall') playFall();
+      if (petType === 'macaw' && nextState === 'display') playMacawDisplay();
+      if (petType === 'macaw' && nextState === 'wake') playMacawRuffle();
       if (nextState === 'sleep') {
         sleepStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       }

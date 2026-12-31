@@ -451,6 +451,9 @@
     let edgeZoomie = null;
     let displayIdleSec = 0;
     let nextDisplayAt = 45 + Math.random() * 55;
+    let macawChatterSec = 0;
+    let nextMacawChatterAt = 120 + Math.random() * 120;
+    let pendingMacawGreetSec = petType === 'macaw' ? 0.75 : -1;
     const randRange = (a, b) => a + Math.random() * (b - a);
     const resetSleepAmbient = () => {
       sleepSec = 0;
@@ -1376,6 +1379,11 @@
             nextDisplayAt = randRange(50, 100);
           } else {
             switchClip('idle', escaped ? 0.14 : 0.1);
+            if (petType === 'macaw' && cur.t > 0.35) {
+              meow(1, true);
+              macawChatterSec = 0;
+              nextMacawChatterAt = randRange(120, 240);
+            }
           }
           gait = 'idle';
           idlePhase = 0;
@@ -1582,6 +1590,29 @@
           }
         } else if (clipState.name !== 'sit') {
           displayIdleSec = max(0, displayIdleSec - dt * 0.5);
+        }
+      }
+
+      // Macaw: greeting call on startup/switch + sporadic lively chatter/whistle while awake & perched
+      if (petType === 'macaw') {
+        if (pendingMacawGreetSec > 0) {
+          pendingMacawGreetSec -= dt;
+          if (pendingMacawGreetSec <= 0) {
+            pendingMacawGreetSec = -1;
+            if (!isRestClip(clipState.name) && clipState.name !== 'spinFall') {
+              meow(1, true);
+            }
+          }
+        }
+        if ((clipState.name === 'idle' || clipState.name === 'sit') && gait === 'idle' && !wantLoading && !activeSwat && !grabState && !dash && !demoOrbit) {
+          macawChatterSec += dt;
+          if (macawChatterSec >= nextMacawChatterAt && !pendingRestState) {
+            macawChatterSec = 0;
+            nextMacawChatterAt = randRange(120, 240);
+            meow(1, true);
+          }
+        } else if (isRestClip(clipState.name) || clipState.name === 'display') {
+          macawChatterSec = 0;
         }
       }
 
@@ -2220,6 +2251,13 @@
         swatQueue = [];
         dashSwatQueue = null;
         for (const k in feet) delete feet[k];
+        if (petType === 'macaw') {
+          pendingMacawGreetSec = 0.45;
+          macawChatterSec = 0;
+          nextMacawChatterAt = randRange(120, 240);
+        } else {
+          pendingMacawGreetSec = -1;
+        }
         startBlend(0.18);
       },
       getPetType() {
