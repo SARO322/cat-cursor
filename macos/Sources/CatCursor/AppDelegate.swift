@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var earHats: Bool = false
     private var reindeerAntlers: Bool = false
     private var festiveScarf: Bool = false
+    private var walnutVisible: Bool = false
     private var ornamentVisible: Bool = false
     private var snowballVisible: Bool = false
     private var snowballGrow: Bool = false
@@ -264,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         earHats = defaults.bool(forKey: "cat.earHats")
         reindeerAntlers = defaults.bool(forKey: "cat.reindeerAntlers")
         festiveScarf = defaults.bool(forKey: "cat.festiveScarf")
+        walnutVisible = defaults.bool(forKey: "cat.walnutVisible")
         ornamentVisible = defaults.bool(forKey: "cat.ornamentVisible")
         snowballVisible = defaults.bool(forKey: "cat.snowballVisible")
         snowballGrow = defaults.bool(forKey: "cat.snowballGrow")
@@ -303,6 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.set(earHats, forKey: "cat.earHats")
         defaults.set(reindeerAntlers, forKey: "cat.reindeerAntlers")
         defaults.set(festiveScarf, forKey: "cat.festiveScarf")
+        defaults.set(walnutVisible, forKey: "cat.walnutVisible")
         defaults.set(ornamentVisible, forKey: "cat.ornamentVisible")
         defaults.set(snowballVisible, forKey: "cat.snowballVisible")
         defaults.set(snowballGrow, forKey: "cat.snowballGrow")
@@ -332,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "earHats": earHats,
             "reindeerAntlers": reindeerAntlers,
             "festiveScarf": festiveScarf,
+            "walnutVisible": walnutVisible,
             "ornamentVisible": ornamentVisible,
             "snowballVisible": snowballVisible,
             "snowballGrow": snowballGrow,
@@ -427,6 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "earHats": earHats,
             "reindeerAntlers": reindeerAntlers,
             "festiveScarf": festiveScarf,
+            "walnutVisible": walnutVisible,
             "ornamentVisible": ornamentVisible,
             "snowballVisible": snowballVisible,
             "snowballGrow": snowballGrow,
@@ -677,6 +682,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 savePreferences()
             }
 
+        case "walnutVisible":
+            if let v = value as? Bool {
+                walnutVisible = v
+                pushConfigToOverlay()
+                savePreferences()
+            }
+
         case "ornamentVisible":
             if let v = value as? Bool {
                 ornamentVisible = v
@@ -764,6 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         earHats = false
         reindeerAntlers = false
         festiveScarf = false
+        walnutVisible = false
         ornamentVisible = false
         snowballVisible = false
         snowballGrow = false
