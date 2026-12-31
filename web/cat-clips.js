@@ -374,9 +374,16 @@
     return p;
   }
 
-  const SLEEP_ZERO = poseSleep(0);
+  const SLEEP_BASES = [SLEEP_CURL, SLEEP_LOAF, SLEEP_SPLOOT];
+  const SLEEP_ZEROS = SLEEP_BASES.map((base) => {
+    const p = clonePose(base);
+    p.fx.zzz = 1;
+    p.fx.phase = 0;
+    return p;
+  });
 
-  const evalLieDownSeq = (() => {
+  const lieDownSeqs = SLEEP_BASES.map((base, idx) => {
+    const sleepZero = SLEEP_ZEROS[idx];
     const sitPose = overPose(SIT_BASE, { eyes: { open: 1 }, head: { pitch: 3 * DEG } });
     const crouchPose = overPose(SIT_BASE, {
       pelvis: { y: 11, z: -12 },
@@ -389,18 +396,39 @@
       tail: { side: 112 * DEG, curlSide: 0 },
       eyes: { open: 0.78 },
     });
-    const curlPose = overPose(SLEEP_BASE, {
-      pelvis: { y: 13 },
-      head: { y: 22, x: 5, z: 21, yaw: 36 * DEG, roll: 5 * DEG, pitch: 2 * DEG },
-      chest: { y: 13 },
-      legFL: { z: 19, curl: 0.6 },
-      legFR: { z: 19, curl: 0.6 },
-      tail: { curlSide: 100 * DEG },
-      eyes: { open: 0.08 },
-    });
-    const settlePose = overPose(SLEEP_ZERO, {
+    const transitionPose = idx === 1
+      ? overPose(base, {
+          pelvis: { y: 17 },
+          chest: { y: 18 },
+          head: { y: 30, pitch: 10 * DEG },
+          legFL: { z: 17, curl: 0.7 },
+          legFR: { z: 17, curl: 0.7 },
+          tail: { curlSide: 96 * DEG },
+          eyes: { open: 0.12 },
+        })
+      : idx === 2
+        ? overPose(base, {
+            pelvis: { y: 13, z: -16 },
+            chest: { y: 14, z: 6 },
+            head: { y: 20, pitch: 8 * DEG },
+            legFL: { z: 28, curl: 0.15 },
+            legFR: { z: 28, curl: 0.15 },
+            legBL: { z: -26, curl: 0.15 },
+            legBR: { z: -26, curl: 0.15 },
+            eyes: { open: 0.12 },
+          })
+        : overPose(base, {
+            pelvis: { y: 13 },
+            head: { y: 22, x: 5, z: 21, yaw: 36 * DEG, roll: 5 * DEG, pitch: 2 * DEG },
+            chest: { y: 13 },
+            legFL: { z: 19, curl: 0.6 },
+            legFR: { z: 19, curl: 0.6 },
+            tail: { curlSide: 100 * DEG },
+            eyes: { open: 0.08 },
+          });
+    const settlePose = overPose(sleepZero, {
       root: { squash: 0.95 },
-      head: { y: 13.2 },
+      head: { y: base.head.y - 0.8 },
       fx: { zzz: 0 },
     });
     return buildSequence(
@@ -409,16 +437,16 @@
         [0.26, sitPose],
         [0.36, overPose(sitPose, { head: { y: 61 } })],
         [0.58, crouchPose],
-        [0.78, curlPose],
+        [0.78, transitionPose],
         [0.9, settlePose],
-        [1, SLEEP_ZERO],
+        [1, sleepZero],
       ],
       { tail: 0.05, earL: 0.03, earR: 0.03, head: 0.02 }
     );
-  })();
+  });
 
   function poseLieDown(u) {
-    const p = evalLieDownSeq(u);
+    const p = lieDownSeqs[sleepVariant](u);
     p.eyes.open *= 1 - bump(u, 0.33, 0.045);
     p.legBL.y += 3.5 * bump(u, 0.12, 0.07);
     p.legBR.y += 3.5 * bump(u, 0.19, 0.07);
@@ -445,9 +473,16 @@
     pose.eyes.open *= 1 - 0.95 * ss(0, 0.2, t) * (1 - ss(0.8, 1, t));
   }
 
-  const evalWakeSeq = (() => {
-    const liftHead = overPose(SLEEP_BASE, {
-      head: { y: 24, x: 8, yaw: 26 * DEG, roll: 4 * DEG, pitch: 0 },
+  const wakeSeqs = SLEEP_BASES.map((base, idx) => {
+    const sleepZero = SLEEP_ZEROS[idx];
+    const liftHead = overPose(base, {
+      head: {
+        y: Math.max(base.head.y + 8, 24),
+        x: idx === 0 ? 8 : 2,
+        yaw: idx === 0 ? 26 * DEG : 6 * DEG,
+        roll: 4 * DEG,
+        pitch: 0,
+      },
       eyes: { open: 0.55 },
       fx: { zzz: 0 },
     });
@@ -489,9 +524,9 @@
     });
     return buildSequence(
       [
-        [0, SLEEP_ZERO],
+        [0, sleepZero],
         [0.13, liftHead],
-        [0.2, overPose(liftHead, { head: { y: 24.6 } })],
+        [0.2, overPose(liftHead, { head: { y: liftHead.head.y + 0.6 } })],
         [0.34, pushUp],
         [0.46, bigStretch],
         [0.6, peakStretch],
@@ -501,10 +536,10 @@
       ],
       { tail: 0.035, earL: 0.025, earR: 0.025 }
     );
-  })();
+  });
 
   function poseWake(u) {
-    const p = evalWakeSeq(u);
+    const p = wakeSeqs[sleepVariant](u);
     p.fx.zzz = 1 - ss(0, 0.09, u);
     p.fx.phase = 0;
     p.legFL.y += 4 * bump(u, 0.27, 0.05) + 3 * bump(u, 0.4, 0.05) + 5 * bump(u, 0.66, 0.05);
